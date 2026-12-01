@@ -3,7 +3,7 @@
  */
 import type { BudgetStatus } from '../../../domain/calculations/budget.ts';
 import type { SavingsProgress } from '../../../domain/calculations/savings.ts';
-import { categoriesOfKind, getCategory } from '../../../domain/entities/categories.ts';
+import { categoriesOfKind, getCategory, type Category } from '../../../domain/entities/categories.ts';
 import { TOTAL_BUDGET_CATEGORY } from '../../../domain/entities/index.ts';
 import { formatBaht } from '../../../domain/money.ts';
 import type { GoalProposal } from '../../../application/parser/setup-parsers.ts';
@@ -70,12 +70,12 @@ export function budgetsOverviewMessage(statuses: BudgetStatus[], periodTitle: st
   );
 }
 
-export function budgetCategoryPickerMessage(): Message {
+export function budgetCategoryPickerMessage(own: readonly Category[] = []): Message {
   return text(
     'ตั้งงบหมวดไหนดี? 👇',
     quickReply([
       pb('🧺 งบรวม', 'budget_pick_category', { c: TOTAL_BUDGET_CATEGORY }, { displayText: 'งบรวม', inputOption: 'openKeyboard' }),
-      ...categoriesOfKind('expense')
+      ...[...categoriesOfKind('expense', own).filter((c) => c.custom), ...categoriesOfKind('expense')]
         .slice(0, 11)
         .map((c) => pb(`${c.emoji} ${c.labelTh}`, 'budget_pick_category', { c: c.id }, { displayText: `${c.emoji} ${c.labelTh}`, inputOption: 'openKeyboard' })),
       pb('ยกเลิก', 'cancel_flow', {}, { displayText: 'ยกเลิก' }),

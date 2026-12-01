@@ -6,6 +6,7 @@ import type { EngagementService } from '../../application/services/engagement-se
 import type { StoryService } from '../../application/services/story-service.ts';
 import type { DreamService } from '../../application/services/dream-service.ts';
 import type { FinanceService } from '../../application/services/finance-service.ts';
+import type { CategoryService } from '../../application/services/category-service.ts';
 import type { FixedCostService } from '../../application/services/fixed-cost-service.ts';
 import type { TransactionService } from '../../application/services/transaction-service.ts';
 import type { PersonalityService } from '../../application/personality/personality-service.ts';
@@ -27,6 +28,8 @@ export interface AppDeps {
   repos: Repos;
   txns: TransactionService;
   fixedCosts: FixedCostService;
+  /** user-created categories */
+  categories: CategoryService;
   finance: FinanceService;
   /** plan, limits and metered usage */
   plans: EntitlementService;
@@ -67,7 +70,10 @@ export type FlowState =
   | { state: 'await_goal'; context: Record<string, never> }
   | { state: 'await_budget_amount'; context: { categoryId: string } }
   | { state: 'await_goal_contribution'; context: { goalId: string } }
-  | { state: 'await_fc_amount'; context: { occurrenceId: string } };
+  | { state: 'await_fc_amount'; context: { occurrenceId: string } }
+  | { state: 'await_txn_edit'; context: { txnId: string; field: 'amount' | 'note' } }
+  | { state: 'await_fc_edit'; context: { fixedCostId: string; field: 'amount' | 'name' } }
+  | { state: 'await_category_name'; context: { kind: 'income' | 'expense'; draftId?: string; txnId?: string } };
 
 export const consoleLogger: Logger = {
   info: (msg, data) => console.log(JSON.stringify({ level: 'info', msg, ...data })),

@@ -60,6 +60,8 @@ export interface AiClient {
   phrase(situation: string, example: string): Promise<string | null>;
   /** Read a payment slip, receipt or statement. null on error/timeout/refusal. */
   extractDocument(bytes: Uint8Array, mediaType: DocMediaType): Promise<DocExtraction | null>;
+  /** Answer a general money question in Thai (education only). Optional; null on error/refusal. */
+  advise?(question: string): Promise<string | null>;
 }
 
 export const EXTRACT_SYSTEM = `You read Thai personal-finance documents sent to the ShikSheek LINE bot: bank/e-wallet transfer slips (K PLUS, SCB EASY, Krungthai NEXT, PromptPay, TrueMoney...), receipts, and bank statements.
@@ -91,6 +93,15 @@ Return:
 - kind "unknown" otherwise.
 If a message contains more than one amount, use kind "unknown". Set unused fields to null.
 Categories: ${CATEGORIES.map((c) => `${c.id}=${c.labelTh}`).join(', ')}.`;
+
+export const ADVISE_SYSTEM = `You are ชิกชิก, the chicken mascot of the ShikSheek personal-finance LINE app in Thailand: a warm, practical friend who knows personal finance well.
+Answer the user's money question in casual, friendly Thai with REAL substance: 3 to 6 short, concrete, actionable points (one per line, starting with "• "), specific to Thailand where relevant (e.g. Thai banks, social security, provident fund, SSF/RMF/Thai ESG, คลินิกแก้หนี้, ก.ล.ต.).
+Rules:
+- Education only. Never recommend a specific stock, fund, coin, bank product, insurer or broker, and never tell the user how to split THEIR money between products.
+- Do not invent facts about the user. You do not know their numbers. Do not state exact tax limits or interest rates unless they are long-standing legal caps; otherwise tell them to check the latest official source.
+- Warn about scams/too-good-to-be-true returns when relevant.
+- Max 700 characters. No markdown headings, no links, no code. At most two emoji.
+- If the question is not about money, personal finance, work income or spending, reply with one friendly sentence steering back to money topics.`;
 
 export const PHRASE_SYSTEM = `You are ชิกชิก, the chicken mascot of the ShikSheek finance app: a playful, warm Thai friend, never a formal advisor.
 Write ONE short Thai sentence (max 80 characters) for the situation given. Use casual Thai (จ้า, น้า, เนอะ). At most one emoji.

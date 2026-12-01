@@ -17,6 +17,7 @@ import type { NotificationPrefs, Transaction } from '../../domain/entities/index
 import { formatBaht, parseBahtToSatang, type Satang } from '../../domain/money.ts';
 import { periodForDate, periodFromKey, previousPeriod } from '../../domain/period.ts';
 import { describeRuleThai } from '../../domain/recurrence.ts';
+import { monthlyEquivalentSatang } from '../../domain/calculations/bills.ts';
 import { PLAN_PITCH, PRICES, REFERRAL_ACTIVATION_ENTRIES, REFERRAL_REWARD_DAYS } from '../../domain/plans.ts';
 import { inviteLink, shareText } from '../line/flex/engagement.ts';
 import { STORY_CARD_KINDS, type StoryCardKind } from '../../domain/calculations/story.ts';
@@ -93,6 +94,15 @@ const FixedCostCreate = z.object({
   firstDueDate: date,
   remindDaysBefore: z.number().int().min(0).max(14).default(1),
 });
+const CategoryCreate = z.object({ kind: z.enum(['expense', 'income']), label: z.string().max(40), emoji: z.string().max(8).nullable().optional() });
+const CategoryPatch = z.object({ label: z.string().max(40), emoji: z.string().max(8).nullable().optional() });
+const FixedCostPatch = z.object({
+  name: z.string().trim().min(1).max(60).optional(),
+  amount: bahtText.optional(),
+  categoryId: z.string().max(40).optional(),
+  nextDueDate: date.optional(),
+  remindDaysBefore: z.number().int().min(0).max(14).optional(),
+});
 const BudgetPut = z.object({ limit: bahtText });
 const DreamCreate = z.object({ kind: z.enum(DREAM_KINDS), name: z.string().trim().max(60).nullable().optional(), target: bahtText, targetDate: date, reserve: z.boolean().default(true) });
 const DreamPatch = z.object({ target: bahtText.optional(), targetDate: date.optional(), reserve: z.boolean().optional() });
@@ -153,6 +163,7 @@ export async function handleApiRequest(req: Request, deps: AppDeps, opts: ApiOpt
 
   try {
     await deps.repos.users.ensure(userId, identity.name);
+    const ownCategories = await deps.repos.categories.list(userId);
     const { txns, fixedCosts: fc, finance: fin } = deps;
     const m = req.method;
     const is = (method: string, ...parts: string[]) =>
@@ -163,7 +174,21 @@ export async function handleApiRequest(req: Request, deps: AppDeps, opts: ApiOpt
       const [u, s] = await Promise.all([deps.repos.users.get(userId), deps.plans.status(userId)]);
       return json(200, { displayName: u!.displayName, cycleStartDay: u!.cycleStartDay, notifications: u!.notifications, autoRecord: u!.autoRecord, today, plan: { id: s.plan, label: s.limits.label, source: s.source, daysLeft: s.daysLeft } });
     }
-    if (is('GET', 'categories')) return json(200, CATEGORIES.map((c) => ({ id: c.id, kind: c.kind, label: c.labelTh, emoji: c.emoji })));
+    if (is('GET', 'categories')) {
+      return json(200, [...CATEGORIES, ...ownCategories.filter((c) => !c.archived)].map((c) => ({ id: c.id, kind: c.kind, label: c.labelTh, emoji: c.emoji, custom: !!c.custom })));
+    }
+    if (is('POST', 'categories')) {
+      const b = await body(req, CategoryCreate);
+      const c = await deps.categories.create(userId, b.kind, b.label, b.emoji ?? null);
+      return json(201, { id: c.id, kind: c.kind, label: c.labelTh, emoji: c.emoji, custom: true });
+    }
+    if (is('PATCH', 'categories', '*')) {
+      const b = await body(req, CategoryPatch);
+      const c = await deps.categories.rename(userId, seg[1]!, b.label, b.emoji ?? null);
+      if (!c) throw new HttpError(404, 'not found');
+      return json(200, { id: c.id, kind: c.kind, label: c.labelTh, emoji: c.emoji, custom: true });
+    }
+    if (is('DELETE', 'categories', '*')) return ok(await deps.categories.remove(userId, seg[1]!));
 
     // ── dashboard ──
     if (is('GET', 'dashboard')) {
@@ -206,6 +231,7 @@ export async function handleApiRequest(req: Request, deps: AppDeps, opts: ApiOpt
     if (is('POST', 'transactions')) {
       // The LIFF form is an explicit, structured entry: submitting it IS the confirmation.
       const b = await body(req, TxnCreate);
+      await deps.categories.assertUsable(userId, b.categoryId, b.type);
       const draft = { type: b.type, amountSatang: b.amount, categoryId: b.categoryId, categoryConfident: true, note: b.note?.trim() || null, txnDate: b.date, source: 'liff' as const };
       validateDraft(draft, today);
       const t = await deps.repos.transactions.insert({ userId, type: draft.type, amountSatang: draft.amountSatang, categoryId: draft.categoryId, note: draft.note, txnDate: draft.txnDate, source: 'liff' });
@@ -213,24 +239,10 @@ export async function handleApiRequest(req: Request, deps: AppDeps, opts: ApiOpt
     }
     if (is('PATCH', 'transactions', '*')) {
       const b = await body(req, TxnPatch);
-      const current = await deps.repos.transactions.get(userId, seg[1]!);
-      if (!current || current.deletedAt) throw new HttpError(404, 'not found');
-      if (current.type === 'saving') throw new HttpError(422, 'แก้รายการออมผ่านเมนูเป้าหมาย');
-      if (current.fixedCostOccurrenceId && b.type && b.type !== current.type) throw new HttpError(422, 'รายการจ่ายบิลต้องเป็นรายจ่าย');
-      const next = {
-        type: (b.type ?? current.type) as 'income' | 'expense',
-        amountSatang: b.amount ?? current.amountSatang,
-        categoryId: b.categoryId ?? (b.type && b.type !== current.type ? (b.type === 'income' ? 'other_income' : 'other_expense') : current.categoryId),
-        categoryConfident: true,
-        note: b.note !== undefined ? b.note?.trim() || null : current.note,
-        txnDate: b.date ?? current.txnDate,
-        source: current.source,
-      };
-      validateDraft(next, today);
-      const t = await deps.repos.transactions.update(userId, current.id, { type: next.type, amountSatang: next.amountSatang, categoryId: next.categoryId, note: next.note, txnDate: next.txnDate });
-      // learn from category corrections made in the app as well
-      if (b.categoryId && b.categoryId !== current.categoryId && next.note) await deps.repos.categoryRules.learn(userId, next.note, b.categoryId);
-      return json(200, txnJson(t!));
+      if (b.categoryId) await deps.categories.assertUsable(userId, b.categoryId);
+      const t = await txns.edit(userId, seg[1]!, { ...(b.type ? { type: b.type } : {}), ...(b.amount ? { amountSatang: b.amount } : {}), ...(b.categoryId ? { categoryId: b.categoryId } : {}), ...(b.note !== undefined ? { note: b.note } : {}), ...(b.date ? { txnDate: b.date } : {}) }, today);
+      if (!t) throw new HttpError(404, 'not found');
+      return json(200, txnJson(t));
     }
     if (is('DELETE', 'transactions', '*')) {
       const t = await txns.remove(userId, seg[1]!);
@@ -245,8 +257,8 @@ export async function handleApiRequest(req: Request, deps: AppDeps, opts: ApiOpt
 
     // ── fixed costs ──
     if (is('GET', 'fixed-costs')) {
-      const list = await fc.list(userId, today);
-      return json(200, list.map(({ fixedCost: f, next, overdue }) => ({
+      const [list, totals] = await Promise.all([fc.list(userId, today), fc.totals(userId, today)]);
+      const items = list.map(({ fixedCost: f, next, overdue }) => ({
         id: f.id,
         name: f.name,
         amount: money(f.amountSatang),
@@ -256,10 +268,37 @@ export async function handleApiRequest(req: Request, deps: AppDeps, opts: ApiOpt
         remindDaysBefore: f.remindDaysBefore,
         next: next ? { occurrenceId: next.id || null, dueDate: next.dueDate, status: next.displayStatus, amount: money(next.amountSatang) } : null,
         overdue: overdue.map((o) => ({ occurrenceId: o.id, dueDate: o.dueDate, amount: money(o.amountSatang) })),
-      })));
+        frequency: f.frequency,
+        interval: f.interval,
+        monthlyEquivalent: money(monthlyEquivalentSatang(f)),
+      }));
+      return json(200, {
+        items,
+        totals: {
+          activeCount: totals.activeCount,
+          monthly: money(totals.monthlySatang),
+          dueSoon: money(totals.dueSoonSatang),
+          dueSoonCount: totals.dueSoonCount,
+          overdue: money(totals.overdueSatang),
+        },
+      });
+    }
+    if (is('PATCH', 'fixed-costs', '*')) {
+      const b = await body(req, FixedCostPatch);
+      if (b.categoryId) await deps.categories.assertUsable(userId, b.categoryId, 'expense');
+      const f = await fc.edit(userId, seg[1]!, {
+        ...(b.name !== undefined ? { name: b.name } : {}),
+        ...(b.amount !== undefined ? { amountSatang: b.amount } : {}),
+        ...(b.categoryId !== undefined ? { categoryId: b.categoryId } : {}),
+        ...(b.remindDaysBefore !== undefined ? { remindDaysBefore: b.remindDaysBefore } : {}),
+        ...(b.nextDueDate !== undefined ? { nextDueDate: b.nextDueDate } : {}),
+      }, today);
+      if (!f) throw new HttpError(404, 'not found');
+      return json(200, { id: f.id });
     }
     if (is('POST', 'fixed-costs')) {
       const b = await body(req, FixedCostCreate);
+      await deps.categories.assertUsable(userId, b.categoryId, 'expense');
       if (b.firstDueDate < today) throw new HttpError(422, 'วันครบกำหนดครั้งแรกต้องเป็นวันนี้หรืออนาคต');
       await deps.plans.assertCanAdd(userId, 'fixed_costs');
       const f = await fc.create(userId, { name: b.name, amountSatang: b.amount, categoryId: b.categoryId, rule: { frequency: b.frequency, interval: b.interval, anchorDate: b.firstDueDate }, remindDaysBefore: b.remindDaysBefore }, today);
@@ -284,6 +323,7 @@ export async function handleApiRequest(req: Request, deps: AppDeps, opts: ApiOpt
     }
     if (is('PUT', 'budgets', '*')) {
       const b = await body(req, BudgetPut);
+      if (seg[1] !== 'total') await deps.categories.assertUsable(userId, seg[1]!, 'expense');
       await deps.plans.assertCanAdd(userId, 'category_budget', seg[1]!);
       const bud = await fin.setBudget(userId, seg[1]!, b.limit);
       return json(200, { id: bud.id });

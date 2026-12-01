@@ -120,6 +120,16 @@ export function fixedCostRepo(sql: Sql) {
     },
 
     /** Move the schedule anchor (e.g. new due day); future unpaid bills are dropped for regeneration. */
+    /** null = keep. Bill payments already recorded keep their own category/note. */
+    async updateFields(userId: string, id: string, f: { name: string | null; categoryId: string | null; remindDaysBefore: number | null }): Promise<boolean> {
+      const rows = await sql.query(
+        `update fixed_costs set name = coalesce($3, name), category_id = coalesce($4, category_id),
+           remind_days_before = coalesce($5::int, remind_days_before)
+         where user_id = $1 and id = $2 and deleted_at is null returning 1`,
+        [userId, id, f.name, f.categoryId, f.remindDaysBefore],
+      );
+      return rows.length === 1;
+    },
     async reanchor(userId: string, id: string, anchorDate: LocalDate, today: LocalDate): Promise<boolean> {
       return sql.transaction(async (tx) => {
         const rows = await tx.query(

@@ -6,9 +6,10 @@ import {
 } from 'lucide-react';
 import {
   api, DEMO, initLiff, thaiDate,
-  type BudgetItem, type Category, type Dashboard, type FixedCostItem, type GoalItem, type Me, type MonthReport, type PlanInfo, type Txn,
+  type BudgetItem, type Category, type Dashboard, type FixedCostItem, type FixedCostList, type GoalItem, type Me, type MonthReport, type PlanInfo, type Txn,
 } from '@/lib/liff-api';
 import { CategoryIcon } from '@/components/icons';
+import { CategoryManager } from './Categories';
 import { CategoryBars, DailyBars, Progress } from './Charts';
 import { Sheet, TxnSheet, type TxnInput } from './TxnSheet';
 import { StoryStudio } from './StoryStudio';
@@ -90,6 +91,9 @@ export default function LiffApp() {
   const [dreamLink, setDreamLink] = useState<string | null>(null);
   const toast = useToast();
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  const reloadCategories = useCallback(async () => {
+    try { setCategories(await api<Category[]>('/categories')); } catch { /* keep the old list */ }
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -158,7 +162,7 @@ export default function LiffApp() {
   }
 
   const current = TABS.find((t) => t.id === tab)!;
-  const props = { me, categories, version, refresh, toast: toast.show, openEdit: (t: Txn) => setSheet({ open: true, editing: t }), openStory: () => setOverlay('story'), openReport: () => setOverlay('report'), openLearn: () => setOverlay('learn'), dreamLink };
+  const props = { me, categories, reloadCategories, version, refresh, toast: toast.show, openEdit: (t: Txn) => setSheet({ open: true, editing: t }), openStory: () => setOverlay('story'), openReport: () => setOverlay('report'), openLearn: () => setOverlay('learn'), dreamLink };
   return (
     <div className="lf">
       <header className="lf-top">
@@ -202,7 +206,7 @@ export default function LiffApp() {
       {overlay === 'report' && <ReportScreen today={me.today} onClose={() => setOverlay(null)} />}
       {overlay === 'learn' && <LearnRoom onClose={() => setOverlay(null)} />}
 
-      <TxnSheet open={sheet.open} editing={sheet.editing} onClose={() => setSheet({ open: false, editing: null })} categories={categories} today={me.today} onSubmit={saveTxn} onDelete={deleteTxn} />
+      <TxnSheet open={sheet.open} editing={sheet.editing} onClose={() => setSheet({ open: false, editing: null })} categories={categories} today={me.today} onSubmit={saveTxn} onDelete={deleteTxn} onCategoryAdded={(c) => setCategories((list) => [...list, c])} />
 
       {toast.msg && (
         <div className="toast" role="status">
@@ -228,6 +232,7 @@ function Splash({ mascot, text, children }: { mascot: string; text: string; chil
 interface ScreenProps {
   me: Me;
   categories: Category[];
+  reloadCategories: () => Promise<void>;
   version: number;
   refresh: () => void;
   toast: (text: string, undo?: () => void) => void;
@@ -366,7 +371,7 @@ function TxnScreen({ version, openEdit, categories, openReport }: ScreenProps) {
               {items.map((t) => (
                 <li key={t.id}>
                   <button onClick={() => t.type !== 'saving' && openEdit(t)} disabled={t.type === 'saving'}>
-                    <CategoryIcon id={t.category.id} />
+                    <CategoryIcon id={t.category.id} emoji={t.category.emoji} />
                     <span className="rows__main">{t.note ?? t.category.label}<small>{t.category.label}{t.isBillPayment ? ' · จ่ายบิล' : ''}{t.source === 'slip' ? ' · จากสลิป' : ''}</small></span>
                     <b className={t.type === 'income' ? 'pos' : ''}>{t.type === 'income' ? '+' : ''}{t.amount.text}</b>
                   </button>
@@ -388,8 +393,11 @@ function TxnScreen({ version, openEdit, categories, openReport }: ScreenProps) {
 
 // ── BILLS ──
 function BillsScreen({ version, refresh, toast, categories, me }: ScreenProps) {
-  const { data, error } = useData<FixedCostItem[]>('/fixed-costs', version);
+  const { data: list, error } = useData<FixedCostList>('/fixed-costs', version);
+  const data = list?.items ?? null;
+  const totals = list?.totals ?? null;
   const [adding, setAdding] = useState(false);
+  const [editingBill, setEditingBill] = useState<FixedCostItem | null>(null);
   const [paying, setPaying] = useState<{ occurrenceId: string; name: string; amount: string } | null>(null);
 
   async function act(fn: () => Promise<unknown>, okText: string) {
@@ -398,15 +406,31 @@ function BillsScreen({ version, refresh, toast, categories, me }: ScreenProps) {
 
   return (
     <>
+      {totals && totals.activeCount > 0 && (
+        <section className="card billsum" aria-label="ยอดรวมบิล">
+          <div className="billsum__main">
+            <small>บิลประจำรวมต่อเดือน</small>
+            <strong>{totals.monthly.text}</strong>
+            <small>{totals.activeCount} รายการที่ใช้งานอยู่ · เฉลี่ยรายสัปดาห์/รายปีเป็นต่อเดือนแล้ว</small>
+          </div>
+          <div className="billsum__grid">
+            <div><small>ต้องจ่ายใน 30 วัน</small><b>{totals.dueSoon.text}</b><small>{totals.dueSoonCount} บิล</small></div>
+            <div className={totals.overdue.satang > 0 ? 'is-alert' : ''}><small>เลยกำหนด</small><b className={totals.overdue.satang > 0 ? 'neg' : ''}>{totals.overdue.text}</b><small>{totals.overdue.satang > 0 ? 'จ่ายด่วน' : 'ไม่มีค้าง'}</small></div>
+          </div>
+        </section>
+      )}
       <button className="btn btn--primary btn--block" onClick={() => setAdding(true)}><Plus size={18} /> เพิ่มบิลประจำ</button>
       {!data ? <Loading error={error} /> : data.length === 0 ? (
         <div className="empty"><img src="/mascot/planning.png" alt="" width={110} height={110} /><p>ยังไม่มีบิลประจำ<br /><small className="muted">เช่น ค่าห้อง ค่าเน็ต ค่าผ่อน</small></p></div>
       ) : data.map((f) => (
         <section key={f.id} className={`card bill${f.status === 'paused' ? ' is-paused' : ''}`}>
           <div className="bill__top">
-            <CategoryIcon id={f.category.id} size={40} />
+            <CategoryIcon id={f.category.id} emoji={f.category.emoji} size={40} />
             <div className="rows__main"><b className="bill__name">{f.name}</b><small>{f.status === 'paused' ? 'หยุดชั่วคราว' : f.schedule}</small></div>
-            <b>{f.amount.text}</b>
+            <div className="bill__amount">
+              <b>{f.amount.text}</b>
+              {f.status === 'active' && f.frequency !== 'monthly' && f.monthlyEquivalent.satang > 0 && <small>≈ {f.monthlyEquivalent.text}/เดือน</small>}
+            </div>
           </div>
           {[...f.overdue.map((o) => ({ ...o, status: 'overdue' })), ...(f.next?.occurrenceId ? [{ ...f.next, occurrenceId: f.next.occurrenceId }] : [])].map((o) => (
             <div key={o.occurrenceId} className="bill__due">
@@ -418,6 +442,7 @@ function BillsScreen({ version, refresh, toast, categories, me }: ScreenProps) {
             </div>
           ))}
           <div className="bill__foot">
+            <button className="link" onClick={() => setEditingBill(f)}><Pencil size={15} /> แก้ไข</button>
             {f.status === 'active'
               ? <button className="link link--muted" onClick={() => act(() => api(`/fixed-costs/${f.id}/pause`, { method: 'POST' }), 'หยุดชั่วคราวแล้ว')}><Pause size={15} /> หยุดชั่วคราว</button>
               : <button className="link" onClick={() => act(() => api(`/fixed-costs/${f.id}/resume`, { method: 'POST' }), 'เริ่มใหม่แล้ว')}><Play size={15} /> เริ่มใหม่</button>}
@@ -428,6 +453,7 @@ function BillsScreen({ version, refresh, toast, categories, me }: ScreenProps) {
 
       <PaySheet target={paying} onClose={() => setPaying(null)} onPay={(id, amount) => act(() => api(`/occurrences/${id}/pay`, { method: 'POST', body: { amount } }), 'บันทึกการจ่ายแล้ว')} />
       <FixedCostSheet open={adding} onClose={() => setAdding(false)} categories={categories} today={me.today} onCreate={(b) => act(() => api('/fixed-costs', { method: 'POST', body: b }), 'เพิ่มบิลแล้ว')} />
+      <FixedCostEditSheet bill={editingBill} onClose={() => setEditingBill(null)} categories={categories} today={me.today} onSave={(id, b) => act(() => api(`/fixed-costs/${id}`, { method: 'PATCH', body: b }), 'แก้ไขบิลแล้ว')} />
     </>
   );
 }
@@ -488,10 +514,73 @@ function FixedCostSheet({ open, onClose, categories, today, onCreate }: { open: 
         </div>
         <label className="field"><span>หมวด</span>
           <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-            {categories.filter((c) => c.kind === 'expense').map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            {categories.filter((c) => c.kind === 'expense').map((c) => <option key={c.id} value={c.id}>{c.emoji ? `${c.emoji} ` : ''}{c.label}</option>)}
           </select>
         </label>
         <button className="btn btn--primary btn--block"><Plus size={18} /> เพิ่มบิล</button>
+      </form>
+    </Sheet>
+  );
+}
+
+function FixedCostEditSheet({ bill, onClose, categories, today, onSave }: { bill: FixedCostItem | null; onClose: () => void; categories: Category[]; today: string; onSave: (id: string, b: object) => Promise<void> }) {
+  const [name, setName] = useState('');
+  const [amount, setAmount] = useState('');
+  const [categoryId, setCategoryId] = useState('bills');
+  const [nextDueDate, setNext] = useState(today);
+  const [remind, setRemind] = useState(1);
+  const [dueTouched, setDueTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const initialDue = bill ? (bill.overdue[0]?.dueDate ?? bill.next?.dueDate ?? today) : today;
+  useEffect(() => {
+    if (!bill) return;
+    setName(bill.name);
+    setAmount((bill.amount.satang / 100).toFixed(2).replace(/\.00$/, ''));
+    setCategoryId(bill.category.id);
+    setNext(initialDue < today ? today : initialDue);
+    setRemind(bill.remindDaysBefore);
+    setDueTouched(false);
+    setError(null);
+  }, [bill, today, initialDue]);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!bill) return;
+    const body: Record<string, unknown> = {};
+    if (name.trim() !== bill.name) body.name = name.trim();
+    if (amount.trim() !== (bill.amount.satang / 100).toFixed(2).replace(/\.00$/, '')) body.amount = amount.trim();
+    if (categoryId !== bill.category.id) body.categoryId = categoryId;
+    if (remind !== bill.remindDaysBefore) body.remindDaysBefore = remind;
+    if (dueTouched && nextDueDate !== initialDue) body.nextDueDate = nextDueDate;
+    if (!Object.keys(body).length) return onClose();
+    setBusy(true);
+    setError(null);
+    try { await onSave(bill.id, body); onClose(); } catch (err) { setError(err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ'); } finally { setBusy(false); }
+  }
+
+  return (
+    <Sheet open={!!bill} onClose={onClose} title="แก้ไขบิล">
+      <form className="form" onSubmit={submit}>
+        <label className="field"><span>ชื่อ</span><input required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <label className="field field--amount"><span>ยอดต่องวด (บาท)</span><input required inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+        <p className="muted small">แก้ยอดแล้วจะใช้กับงวดที่ยังไม่จ่ายทั้งหมด งวดที่จ่ายแล้วไม่เปลี่ยน</p>
+        <div className="field-row field-row--even">
+          <label className="field"><span>ครบกำหนดครั้งถัดไป</span><input type="date" min={today} value={nextDueDate} onChange={(e) => { setNext(e.target.value); setDueTouched(true); }} /></label>
+          <label className="field"><span>เตือนล่วงหน้า</span>
+            <select value={remind} onChange={(e) => setRemind(Number(e.target.value))}>
+              {[0, 1, 2, 3, 5, 7, 14].map((n) => <option key={n} value={n}>{n === 0 ? 'วันที่ครบกำหนด' : `${n} วัน`}</option>)}
+            </select>
+          </label>
+        </div>
+        <label className="field"><span>หมวด</span>
+          <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+            {categories.filter((c) => c.kind === 'expense').map((c) => <option key={c.id} value={c.id}>{c.emoji ? `${c.emoji} ` : ''}{c.label}</option>)}
+          </select>
+        </label>
+        {bill && <p className="muted small">ความถี่: {bill.schedule} (อยากเปลี่ยนความถี่ ให้ลบแล้วเพิ่มบิลใหม่)</p>}
+        {error && <p className="form__error" role="alert">{error}</p>}
+        <button className="btn btn--primary btn--block" disabled={busy}><Check size={18} /> {busy ? 'กำลังบันทึก…' : 'บันทึกการแก้ไข'}</button>
       </form>
     </Sheet>
   );
@@ -521,7 +610,7 @@ function PlansScreen({ me, version, refresh, toast, categories, openLearn, dream
             {b.items.map((i) => (
               <li key={i.id}>
                 <div className="budget__top">
-                  <CategoryIcon id={i.category.id} size={32} />
+                  <CategoryIcon id={i.category.id} emoji={i.category.emoji} size={32} />
                   <span className="rows__main">{i.category.label}<small>{i.spent.text} จาก {i.limit.text}</small></span>
                   <b className={i.level === 'exceeded' ? 'neg' : ''}>{i.percent}%</b>
                 </div>
@@ -747,7 +836,7 @@ function PlanCard({ toast }: { toast: ScreenProps['toast'] }) {
 }
 
 // ── SETTINGS ──
-function SettingsScreen({ me, toast, onSaved, openStory }: ScreenProps & { onSaved: (m: Me) => void }) {
+function SettingsScreen({ me, toast, onSaved, openStory, categories, reloadCategories, refresh }: ScreenProps & { onSaved: (m: Me) => void }) {
   const labels: Record<keyof Me['notifications'], [string, string]> = {
     dailySummary: ['สรุปรายวัน', 'ทุกวัน 21:00'],
     streakReminders: ['เตือนสตรีค 🔥', 'เตือน 20:00 เฉพาะวันที่ยังไม่ได้จด'],
@@ -808,6 +897,7 @@ function SettingsScreen({ me, toast, onSaved, openStory }: ScreenProps & { onSav
           ))}
         </ul>
       </section>
+      <CategoryManager categories={categories} toast={toast} onChanged={() => { void reloadCategories(); refresh(); }} />
       <section className="card">
         <h3>รอบเดือน</h3>
         <label className="field">

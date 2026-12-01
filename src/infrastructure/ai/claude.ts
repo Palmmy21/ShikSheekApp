@@ -9,7 +9,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
-import { AiIntentSchema, bytesToBase64, DocExtractionSchema, EXTRACT_SYSTEM, INTERPRET_SYSTEM, PHRASE_SYSTEM, type AiClient } from './contract.ts';
+import { ADVISE_SYSTEM, AiIntentSchema, bytesToBase64, DocExtractionSchema, EXTRACT_SYSTEM, INTERPRET_SYSTEM, PHRASE_SYSTEM, type AiClient } from './contract.ts';
 
 export * from './contract.ts';
 
@@ -56,6 +56,28 @@ export function createClaudeAi(opts: { apiKey: string; model: string; timeoutMs?
         );
         if (response.stop_reason === 'refusal' || response.stop_reason === 'max_tokens') return null;
         return response.parsed_output ?? null;
+      } catch {
+        return null;
+      }
+    },
+
+    async advise(question) {
+      try {
+        const response = await client.beta.messages.create(
+          {
+            model: opts.model,
+            max_tokens: 2_000,
+            betas: ['server-side-fallback-2026-07-01'],
+            fallbacks: 'default',
+            output_config: { effort: 'low' },
+            system: ADVISE_SYSTEM,
+            messages: [{ role: 'user', content: question.slice(0, 500) }],
+          },
+          { timeout: 20_000 },
+        );
+        if (response.stop_reason === 'refusal') return null;
+        const block = response.content.find((b) => b.type === 'text');
+        return block && block.type === 'text' ? block.text.trim() : null;
       } catch {
         return null;
       }

@@ -98,7 +98,7 @@ export function CategoryBars({ items, total }: { items: Array<CategoryRef & { am
       {items.map((c) => (
         <li key={c.id}>
           <div className="catbars__row">
-            <CategoryIcon id={c.id} size={30} />
+            <CategoryIcon id={c.id} emoji={c.emoji} size={30} />
             <span className="catbars__label">{c.label}</span>
             <b>{c.amount.text}</b>
           </div>

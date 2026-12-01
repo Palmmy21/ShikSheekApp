@@ -60,12 +60,13 @@ export function createPrivacyService(sql: Sql) {
     },
 
     async buildExport(userId: string) {
-      const [user, transactions, fixedCosts, budgets, goals] = await Promise.all([
+      const [user, transactions, fixedCosts, budgets, goals, categories] = await Promise.all([
         repos.users.get(userId),
         repos.transactions.listAllForExport(userId),
         repos.fixedCosts.list(userId),
         repos.budgets.list(userId),
         repos.goals.listActive(userId),
+        repos.categories.list(userId), // also registers labels for the CSV
       ]);
       return {
         exportedAt: new Date().toISOString(),
@@ -75,6 +76,7 @@ export function createPrivacyService(sql: Sql) {
         fixedCosts: fixedCosts.map(({ userId: _u, ...f }) => f),
         budgets: budgets.map(({ userId: _u, ...b }) => b),
         savingsGoals: goals.map(({ userId: _u, ...g }) => g),
+        categories: categories.map((c) => ({ id: c.id, kind: c.kind, label: c.labelTh, emoji: c.emoji, deleted: !!c.archived })),
       };
     },
 

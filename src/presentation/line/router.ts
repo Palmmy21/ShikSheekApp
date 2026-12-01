@@ -66,6 +66,9 @@ async function buildReplyInner(event: LineEvent, deps: AppDeps): Promise<Message
     if (profile?.displayName) await deps.repos.users.setDisplayName(userId, profile.displayName);
   }
 
+  // the user's own categories, so labels and pickers include them
+  await deps.repos.categories.list(userId);
+
   if (event.type === 'postback') {
     const e = event as PostbackEvent;
     const parsed = decodePostback(e.postback.data, e.postback.params);

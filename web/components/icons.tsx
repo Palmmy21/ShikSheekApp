@@ -33,7 +33,15 @@ const CATEGORY: Record<string, { icon: LucideIcon; tint: Tint }> = {
   total: { icon: Wallet, tint: 'brown' },
 };
 
-export function CategoryIcon({ id, size = 36 }: { id: string; size?: number }) {
+export function CategoryIcon({ id, size = 36, emoji }: { id: string; size?: number; emoji?: string }) {
+  // a category the user made: show its emoji in a soft circle
+  if (!CATEGORY[id] && emoji) {
+    return (
+      <span className="ico ico--yellow ico--emoji" style={{ width: size, height: size, fontSize: Math.round(size * 0.5) }} aria-hidden="true">
+        {emoji}
+      </span>
+    );
+  }
   const c = CATEGORY[id] ?? CATEGORY.other_expense!;
   const Icon = c.icon;
   return (

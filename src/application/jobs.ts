@@ -79,6 +79,7 @@ async function sendOnce(
     return;
   }
   try {
+    await deps.repos.categories.list(userId); // labels for the user's own categories
     const messages = await build();
     if (!messages || messages.length === 0) {
       report.skipped++;

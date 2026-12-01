@@ -5,9 +5,12 @@
  * Wire format: URL-encoded query string, e.g. "a=txn_confirm&id=<uuid>" (LINE limit: 300 chars).
  */
 import { z } from 'zod';
+import { ADVICE_TOPICS } from '../../application/advice/advice.ts';
 
 const uuid = z.string().uuid();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const categoryId = z.string().min(1).max(40);
+const customCategoryId = z.string().regex(/^c_[a-z0-9]{12,20}$/);
 
 export const ACTION_PARAMS = {
   // Rich Menu (6 buttons)
@@ -37,6 +40,19 @@ export const ACTION_PARAMS = {
   auto_record_toggle: z.object({ on: z.enum(['1', '0']) }),
   edit_pick: z.object({ id: uuid, i: z.coerce.number().int().min(0).max(11) }), // "หมายถึงอันไหน?" choice
   edit_confirm: z.object({ id: uuid }),
+  // edit a saved entry
+  txn_edit: z.object({ id: uuid }),
+  te_amount: z.object({ id: uuid }),
+  te_note: z.object({ id: uuid }),
+  te_cat: z.object({ id: uuid }),
+  te_set_cat: z.object({ id: uuid, c: categoryId }),
+  te_date: z.object({ id: uuid, d: date.optional() }),
+  te_type: z.object({ id: uuid, t: z.enum(['expense', 'income']) }),
+  // own categories
+  cat_add: z.object({ t: z.enum(['expense', 'income']), d: uuid.optional(), x: uuid.optional() }), // d = draft, x = saved entry to apply it to
+  cat_list: z.object({}),
+  cat_delete: z.object({ id: customCategoryId }),
+  cat_delete_confirm: z.object({ id: customCategoryId }),
   fc_pay_amount: z.object({ id: uuid, amt: z.coerce.number().int().positive().max(100_000_000_000) }), // pay bill with typed amount
 
   // fixed costs
@@ -52,6 +68,13 @@ export const ACTION_PARAMS = {
   fc_delete: z.object({ id: uuid }),
   fc_delete_confirm: z.object({ id: uuid }),
   fc_bills: z.object({}), // upcoming bills list
+  fc_edit: z.object({ id: uuid }),
+  fce_amount: z.object({ id: uuid }),
+  fce_name: z.object({ id: uuid }),
+  fce_date: z.object({ id: uuid, d: date.optional() }),
+  fce_cat: z.object({ id: uuid }),
+  fce_set_cat: z.object({ id: uuid, c: categoryId }),
+  fce_remind: z.object({ id: uuid, n: z.coerce.number().int().min(0).max(14).optional() }),
 
   // budgets & savings
   budget_add: z.object({}),
@@ -94,6 +117,8 @@ export const ACTION_PARAMS = {
   sweep: z.object({ k: z.string().regex(/^\d{4}-\d{2}$/), f: z.enum(['all', 'half']) }),
   scan: z.object({}),
   invite: z.object({}),
+  advice: z.object({ t: z.enum(ADVICE_TOPICS) }),
+  advice_menu: z.object({}),
   cancel_flow: z.object({}),
   draft_cancel: z.object({ id: uuid }), // cancel any pending draft (fixed cost / goal)
 } as const;

@@ -10,6 +10,10 @@ export interface Category {
   labelTh: string;
   emoji: string;
   keywords: string[];
+  /** true for a category the user created ("c_…" id) */
+  custom?: boolean;
+  /** custom category the user deleted: still labels old entries, hidden from pickers */
+  archived?: boolean;
 }
 
 export const CATEGORIES: readonly Category[] = [
@@ -69,16 +73,50 @@ export const CATEGORIES: readonly Category[] = [
 
 const BY_ID = new Map(CATEGORIES.map((c) => [c.id, c]));
 
+/**
+ * User-created categories, keyed by their globally unique random id. Request handlers register the
+ * current user's categories (`registerCustomCategories`) before rendering, so the synchronous
+ * label lookups below work for them too. Ownership is checked where a category is assigned
+ * (`assertOwnCategory` in the services), never inferred from this cache.
+ */
+const CUSTOM = new Map<string, Category>();
+const CUSTOM_ID = /^c_[a-z0-9]{12,20}$/;
+
+export const isCustomCategoryId = (id: string) => CUSTOM_ID.test(id);
+
+export function registerCustomCategories(list: readonly Category[]): void {
+  for (const c of list) if (isCustomCategoryId(c.id)) CUSTOM.set(c.id, c);
+}
+
 export function getCategory(id: string): Category {
-  return BY_ID.get(id) ?? BY_ID.get('other_expense')!;
+  const found = BY_ID.get(id) ?? CUSTOM.get(id);
+  if (found) return found;
+  if (isCustomCategoryId(id)) return { id, kind: 'expense', labelTh: 'หมวดของฉัน', emoji: '🏷️', keywords: [], custom: true };
+  return BY_ID.get('other_expense')!;
 }
 
 export function isKnownCategory(id: string): boolean {
-  return BY_ID.has(id);
+  return BY_ID.has(id) || CUSTOM.has(id);
 }
 
-export function categoriesOfKind(kind: Category['kind']): Category[] {
-  return CATEGORIES.filter((c) => c.kind === kind);
+/** Built-in categories of a kind, followed by the given user's own (live) ones. */
+export function categoriesOfKind(kind: Category['kind'], own: readonly Category[] = []): Category[] {
+  const builtIn = CATEGORIES.filter((c) => c.kind === kind);
+  const mine = own.filter((c) => c.kind === kind && !c.archived);
+  if (!mine.length) return builtIn;
+  // keep the catch-all "อื่นๆ" last
+  const other = builtIn.filter((c) => c.id === defaultCategoryFor(kind));
+  return [...builtIn.filter((c) => c.id !== defaultCategoryFor(kind)), ...mine, ...other];
+}
+
+/** A custom category whose name appears in the text ("ค่ากาแฟแมว 120" → "กาแฟแมว"). Longest wins. */
+export function matchCustomCategory(text: string, own: readonly Category[], kind?: Category['kind']): Category | null {
+  const t = text.toLowerCase();
+  return (
+    own
+      .filter((c) => !c.archived && (!kind || c.kind === kind) && c.labelTh.length >= 2 && t.includes(c.labelTh.toLowerCase()))
+      .sort((a, b) => b.labelTh.length - a.labelTh.length)[0] ?? null
+  );
 }
 
 export function defaultCategoryFor(kind: Category['kind']): string {

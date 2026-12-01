@@ -38,6 +38,10 @@ export type MessageParse =
   | { kind: 'command'; command: 'report' }
   | { kind: 'command'; command: 'learn' }
   | { kind: 'command'; command: 'claim_code'; code: string }
+  | { kind: 'command'; command: 'add_category'; categoryKind: 'income' | 'expense'; label: string }
+  | { kind: 'command'; command: 'categories' }
+  | { kind: 'command'; command: 'edit_last_card' }
+  | { kind: 'command'; command: 'advice_menu' }
   | { kind: 'extra_query'; query: 'yesterday_spent' | 'last_month_summary' | 'today_list' }
   | { kind: 'extra_query'; query: 'category_spend'; categoryId: string };
 
@@ -61,6 +65,14 @@ function parseCommand(text: string): MessageParse | null {
     const amount = SINGLE_AMOUNT(edit[5]!);
     if (amount !== null) return { kind: 'command', command: 'edit_last', amountSatang: amount };
   }
+  // "เพิ่มหมวด กาแฟ", "สร้างหมวดรายรับ ขายของออนไลน์" (the name is taken from the original text below)
+  const addCat = /^(?:เพิ่ม|สร้าง|ตั้ง)\s*หมวด(?:หมู่)?\s*(รายรับ|รายจ่าย)?\s*(?:ใหม่)?\s*[:：]?\s*(.+)$/.exec(text);
+  if (addCat && !extractAmounts(addCat[2]!).length) {
+    return { kind: 'command', command: 'add_category', categoryKind: addCat[1] === 'รายรับ' ? 'income' : 'expense', label: addCat[2]!.trim() };
+  }
+  if (/^((ดู|จัดการ|แก้|ลบ)?\s*หมวด(หมู่)?(ของฉัน|ทั้งหมด)?|categor(y|ies)|(เพิ่ม|สร้าง)\s*หมวด(หมู่)?(ใหม่)?)$/i.test(text)) return { kind: 'command', command: 'categories' };
+  if (/^(แก้|แก้ไข|เปลี่ยน)\s*(รายการ|อัน)?\s*(ล่าสุด|เมื่อกี้|เมื่อกี๊)$/.test(text)) return { kind: 'command', command: 'edit_last_card' };
+  if (/^(ถามชิกชิก|ถามชิกชีก|ปรึกษา(เรื่องเงิน)?|ถามเรื่องเงิน|คำแนะนำ(การเงิน)?|ขอคำแนะนำ|โค้ชการเงิน|ที่ปรึกษา(การเงิน)?)$/.test(text)) return { kind: 'command', command: 'advice_menu' };
   const budget = /^ตั้งงบ(ประมาณ)?\s*(.+)$/.exec(text);
   if (budget) {
     const rest = budget[2]!;
@@ -113,8 +125,12 @@ function splitByAmounts(text: string): string[] {
   return pieces.filter(Boolean);
 }
 
+/** A comma separates items unless it is a thousands separator ("15,000", "1,250.50"). */
+const ITEM_COMMA = /(?<!\d),|,(?!\d{3}(?!\d))|，|;/;
+const ITEM_SPLIT = /\n|(?<!\d),|,(?!\d{3}(?!\d))|，|;|\s+และ\s+|\s+กับ\s+/;
+
 function splitItems(text: string): string[] | null {
-  const byDelimiter = text.split(/\n|,|，|;|\s+และ\s+|\s+กับ\s+/).map((s) => s.trim()).filter(Boolean);
+  const byDelimiter = text.split(ITEM_SPLIT).map((s) => s.trim()).filter(Boolean);
   const pieces = byDelimiter.flatMap(splitByAmounts).map((s) => s.trim()).filter(Boolean);
   return pieces.length >= 2 ? pieces : null;
 }
@@ -132,7 +148,7 @@ export function parseMessage(input: string, today: LocalDate): MessageParse {
   if (extra) return extra;
 
   // multi-item (several lines/amounts)
-  const multiline = text.includes('\n') || /,|，|;/.test(text);
+  const multiline = text.includes('\n') || ITEM_COMMA.test(text);
   if (multiline || extractAmounts(text).length >= 2) {
     const date = extractDate(text, today);
     const body = date ? removeSpans(text, [date]) : text;

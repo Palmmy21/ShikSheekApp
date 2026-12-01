@@ -164,3 +164,50 @@ describe('LIFF ID token verifier', () => {
     expect(await createIdTokenVerifier('2012666543', fakeFetch({}).f)('not-a-jwt')).toBeNull();
   });
 });
+
+describe('API: own categories, bill edit and totals', () => {
+  it('creates a category, uses it, and another user cannot', async () => {
+    const c = await call('POST', '/categories', { kind: 'expense', label: '  กาแฟ ', emoji: '☕' });
+    expect(c.status).toBe(201);
+    expect(c.data).toMatchObject({ label: 'กาแฟ', emoji: '☕', custom: true });
+    const list = await call('GET', '/categories');
+    expect(list.data.some((x: { id: string }) => x.id === c.data.id)).toBe(true);
+    expect((await call('GET', '/categories', undefined, 'tok2')).data.some((x: { id: string }) => x.id === c.data.id)).toBe(false);
+
+    const t = await call('POST', '/transactions', { type: 'expense', amount: '60', categoryId: c.data.id, date: '2026-11-18' });
+    expect(t.status).toBe(201);
+    expect(t.data.category).toMatchObject({ label: 'กาแฟ', emoji: '☕' });
+    // wrong kind, other user's category
+    expect((await call('POST', '/transactions', { type: 'income', amount: '60', categoryId: c.data.id, date: '2026-11-18' })).status).toBe(422);
+    expect((await call('POST', '/transactions', { type: 'expense', amount: '60', categoryId: c.data.id, date: '2026-11-18' }, 'tok2')).status).toBe(422);
+    expect((await call('POST', '/categories', { kind: 'expense', label: 'กาแฟ' })).status).toBe(422);
+
+    expect((await call('PATCH', `/categories/${c.data.id}`, { label: 'กาแฟสด' })).data.label).toBe('กาแฟสด');
+    expect((await call('DELETE', `/categories/${c.data.id}`)).status).toBe(200);
+    // old entries keep the label
+    const items = (await call('GET', '/transactions')).data.items;
+    expect(items[0].category.label).toBe('กาแฟสด');
+  });
+
+  it('edits a transaction (amount with comma, note)', async () => {
+    const t = await call('POST', '/transactions', { type: 'expense', amount: '65', categoryId: 'food', date: '2026-11-18' });
+    const p = await call('PATCH', `/transactions/${t.data.id}`, { amount: '1,250', note: 'ข้าวมันไก่' });
+    expect(p.status).toBe(200);
+    expect(p.data).toMatchObject({ amount: { satang: 125_000 }, note: 'ข้าวมันไก่' });
+  });
+
+  it('bill list has totals; PATCH edits name/amount/next due date', async () => {
+    await call('POST', '/fixed-costs', { name: 'ค่าห้อง', amount: '6,500', frequency: 'monthly', firstDueDate: '2026-11-25' });
+    await call('POST', '/fixed-costs', { name: 'ประกัน', amount: '12000', frequency: 'yearly', firstDueDate: '2027-03-10' });
+    let r = await call('GET', '/fixed-costs');
+    expect(r.data.totals).toMatchObject({ activeCount: 2, monthly: { satang: 750_000 }, dueSoon: { satang: 650_000 }, dueSoonCount: 1 });
+    const room = r.data.items.find((i: { name: string }) => i.name === 'ค่าห้อง');
+    const p = await call('PATCH', `/fixed-costs/${room.id}`, { name: 'ค่าคอนโด', amount: '7000', nextDueDate: '2026-11-30', remindDaysBefore: 2 });
+    expect(p.status).toBe(200);
+    r = await call('GET', '/fixed-costs');
+    const after = r.data.items.find((i: { id: string }) => i.id === room.id);
+    expect(after).toMatchObject({ name: 'ค่าคอนโด', amount: { satang: 700_000 }, remindDaysBefore: 2, next: { dueDate: '2026-11-30' } });
+    expect((await call('PATCH', `/fixed-costs/${room.id}`, { nextDueDate: '2026-01-01' })).status).toBe(422);
+    expect((await call('PATCH', `/fixed-costs/${room.id}`, { name: 'x' }, 'tok2')).status).toBe(404);
+  });
+});

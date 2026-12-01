@@ -18,6 +18,7 @@ Source of truth: `supabase/migrations/`. All money columns are `BIGINT` **satang
 | `webhook_events` | LINE `webhookEventId`s already processed. | PK → redeliveries are ignored |
 | `job_runs` | Scheduler idempotency: one row per `(job, run_key, user)`. | PK |
 | `data_export_tokens` | One-time export links (SHA-256 hash only, 15-minute expiry). | PK on hash |
+| `user_categories` | Categories the user created (`c_…` random id, kind expense/income, label ≤ 24, emoji). Referenced from the text `category_id` columns; soft delete keeps old labels. | one live label per (user, kind) |
 
 ## Ownership & isolation
 

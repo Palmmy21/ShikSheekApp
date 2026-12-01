@@ -6,6 +6,7 @@
  */
 import * as z from 'zod/v4';
 import {
+  ADVISE_SYSTEM,
   AiIntentSchema,
   bytesToBase64,
   DocExtractionSchema,
@@ -124,6 +125,20 @@ export function createOpenRouterAi(opts: {
         16_000,
         90_000,
       );
+    },
+
+    async advise(question) {
+      const content = await chat(
+        {
+          max_tokens: 1_200,
+          messages: [
+            { role: 'system', content: ADVISE_SYSTEM },
+            { role: 'user', content: question.slice(0, 500) },
+          ],
+        },
+        20_000,
+      );
+      return content ? content.trim() : null;
     },
 
     async phrase(situation, example) {

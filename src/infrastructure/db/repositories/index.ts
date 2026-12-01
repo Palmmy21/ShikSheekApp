@@ -9,6 +9,7 @@ import { categoryRuleRepo } from './category-rules.ts';
 import { planRepo } from './plans.ts';
 import { paymentRepo } from './payments.ts';
 import { engagementRepo } from './engagement.ts';
+import { userCategoryRepo } from './user-categories.ts';
 
 export function createRepos(sql: Sql) {
   return {
@@ -25,6 +26,7 @@ export function createRepos(sql: Sql) {
     plans: planRepo(sql),
     payments: paymentRepo(sql),
     engagement: engagementRepo(sql),
+    categories: userCategoryRepo(sql),
   };
 }
 export type Repos = ReturnType<typeof createRepos>;

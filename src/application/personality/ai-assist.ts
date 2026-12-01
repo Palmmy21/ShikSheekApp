@@ -44,6 +44,11 @@ export function isSafeChatLine(text: string | null | undefined): text is string 
   return !!text && text.length <= 120 && !/[0-9๐-๙]/.test(text) && !/https?:/i.test(text);
 }
 
+/** AI advice text: bounded length, no links/markup injection. */
+export function isSafeAdvice(text: string | null | undefined): text is string {
+  return !!text && text.length >= 20 && text.length <= 1200 && !/https?:|www\.|<\/?[a-z]/i.test(text);
+}
+
 const SITUATION_HINT: Record<Situation, string> = {
   saved_expense: 'the user just recorded a small expense',
   saved_expense_big: 'the user just recorded a large expense',

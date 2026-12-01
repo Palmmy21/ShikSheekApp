@@ -3,7 +3,8 @@
  * All amounts arrive pre-calculated; templates only format.
  */
 import { addDays, formatThaiShort, type LocalDate } from '../../../domain/dates.ts';
-import { categoriesOfKind, getCategory } from '../../../domain/entities/categories.ts';
+import { categoriesOfKind, getCategory, type Category } from '../../../domain/entities/categories.ts';
+import { categoryChoices } from './edit-cards.ts';
 import type { Transaction } from '../../../domain/entities/index.ts';
 import { formatBaht, type Satang } from '../../../domain/money.ts';
 import type { TransactionDraft } from '../../../application/services/transaction-service.ts';
@@ -69,17 +70,24 @@ export function confirmTransactionMessage(draftId: string, d: TransactionDraft, 
   );
 }
 
-export function categoryPickerMessage(draftId: string, type: 'income' | 'expense'): Message {
-  const cats = categoriesOfKind(type).slice(0, 13);
+export function categoryPickerMessage(draftId: string, type: 'income' | 'expense', own: readonly Category[] = []): Message {
   return text(
     'เลือกหมวดให้หน่อยน้า 👇',
-    quickReply(cats.map((c) => pb(`${c.emoji} ${c.labelTh}`, 'txn_pick_category', { id: draftId, c: c.id }, { displayText: `${c.emoji} ${c.labelTh}` }))),
+    quickReply(
+      categoryChoices(
+        type,
+        own,
+        (c) => pb(`${c.emoji} ${c.labelTh}`, 'txn_pick_category', { id: draftId, c: c.id }, { displayText: `${c.emoji} ${c.labelTh}` }),
+        pb('➕ หมวดใหม่', 'cat_add', { t: type, d: draftId }, { inputOption: 'openKeyboard' }),
+      ),
+    ),
   );
 }
 
 /** Rich-menu "add" flow: pick a category first, then type the amount. */
-export function startEntryMessage(type: 'income' | 'expense'): Message {
-  const cats = categoriesOfKind(type).slice(0, 12);
+export function startEntryMessage(type: 'income' | 'expense', own: readonly Category[] = []): Message {
+  const mine = categoriesOfKind(type, own).filter((c) => c.custom);
+  const cats = [...mine, ...categoriesOfKind(type).filter((c) => !c.custom)].slice(0, 10);
   const prompt =
     type === 'expense'
       ? 'จดรายจ่าย ✍️\nพิมพ์มาได้เลย เช่น "กินข้าว 65" หรือ 📷 ถ่ายสลิป/ใบเสร็จส่งมา ชิกชิกอ่านยอดให้เอง'
@@ -126,8 +134,9 @@ export function transactionSavedMessage(t: Transaction, today: LocalDate, commen
       footer: [
         hbox([
           button(pb('ดูภาพรวม', 'dashboard'), 'primary', { flex: 1 }),
-          button(pb('ลบรายการนี้', 'txn_delete_confirm', { id: t.id }, { displayText: 'ลบรายการนี้' }), 'secondary', { flex: 1 }),
+          button(pb('✏️ แก้ไข', 'txn_edit', { id: t.id }), 'secondary', { flex: 1 }),
         ], { spacing: 'sm' }),
+        button(pb('ลบรายการนี้', 'txn_delete_confirm', { id: t.id }, { displayText: 'ลบรายการนี้' }), 'link'),
       ],
     }),
   );
@@ -142,7 +151,7 @@ export function historyMessage(items: Transaction[], page: number, hasMore: bool
         vbox([txt(t.note ?? cat.labelTh, { size: 'sm', weight: 'bold', maxLines: 1, wrap: false }), txt(dateLabel(t.txnDate, today), { size: 'xxs', color: BRAND.muted })], { flex: 6 }),
         txt(signed(t.type, t.amountSatang), { flex: 4, align: 'end', size: 'sm', weight: 'bold', color: amountColor(t.type), gravity: 'center' }),
       ],
-      { spacing: 'md', action: pb('ลบ?', 'txn_delete', { id: t.id }), paddingTop: '6px', paddingBottom: '6px' },
+      { spacing: 'md', action: pb('แก้ไข', 'txn_edit', { id: t.id }), paddingTop: '6px', paddingBottom: '6px' },
     );
   });
   const nav = [];
@@ -153,7 +162,7 @@ export function historyMessage(items: Transaction[], page: number, hasMore: bool
     bubble({
       header: header('ประวัติรายการ', page === 0 ? 'ล่าสุด' : `หน้า ${page + 1}`, mascotUrl('planning')),
       body: items.length
-        ? [card(rows, { spacing: 'none' }), txt('แตะที่รายการเพื่อลบ', { size: 'xxs', color: BRAND.muted, align: 'center' })]
+        ? [card(rows, { spacing: 'none' }), txt('แตะที่รายการเพื่อแก้ไขหรือลบ', { size: 'xxs', color: BRAND.muted, align: 'center' })]
         : [txt('ยังไม่มีรายการเลย ลองพิมพ์ "กินข้าว 65" ดูสิ 🐔')],
       footer: nav.length ? [hbox(nav, { spacing: 'sm' })] : [],
     }),

@@ -10,7 +10,7 @@ import { periodForDate, previousPeriod } from '../../../domain/period.ts';
 import { getCategory, isKnownCategory } from '../../../domain/entities/categories.ts';
 import { autoRecordMessage, deletedMessage } from '../flex/transactions.ts';
 import { handleEdit } from './edit-handler.ts';
-import { aiEditToIntent, aiIntentToParseResult, isSafeChatLine } from '../../../application/personality/ai-assist.ts';
+import { aiEditToIntent, aiIntentToParseResult, isSafeAdvice, isSafeChatLine } from '../../../application/personality/ai-assist.ts';
 import { parseBareAmount, parseFixedCost, parseGoal } from '../../../application/parser/setup-parsers.ts';
 import { ValidationError } from '../../../application/services/transaction-service.ts';
 import { defaultCategoryFor } from '../../../domain/entities/categories.ts';
@@ -24,8 +24,13 @@ import { pb } from '../flex/actions.ts';
 import { confirmGoalMessage } from '../flex/budgets-goals.ts';
 import { helpMessage, mascotSays } from '../flex/common.ts';
 import { confirmFixedCostMessage } from '../flex/fixed-costs.ts';
+import { adviceMenuMessage, aiAdviceMessage } from '../flex/advice.ts';
+import { looksLikeQuestion, matchAdviceTopic } from '../../../application/advice/advice.ts';
+import { normalizeText } from '../../../application/parser/normalize.ts';
+import { categoriesManageMessage, txnEditMessage } from '../flex/edit-cards.ts';
+import { confirmTransactionMessage } from '../flex/transactions.ts';
 import { cycleSettingMessage, deleteDataConfirmMessage, settingsMessage } from '../flex/settings.ts';
-import { FIXED_COST_DRAFT_KIND, GOAL_DRAFT_KIND, postbackHandlers } from './postback-handlers.ts';
+import { editFixedCost, editTxn, FIXED_COST_DRAFT_KIND, GOAL_DRAFT_KIND, postbackHandlers } from './postback-handlers.ts';
 import {
   afterTransactionSaved,
   proposeTransaction,
@@ -47,6 +52,7 @@ import {
   showInvite,
   showCategorySpend,
   showTodayList,
+  showAdvice,
 } from './views.ts';
 
 const SETUP_DRAFT_TTL = 30;
@@ -142,6 +148,36 @@ async function handleFlow(ctx: HandlerContext, flow: FlowState, input: string): 
       if (r.status === 'paid') return afterTransactionSaved(ctx, r.transaction);
       return [mascotSays(r.status === 'already_resolved' ? 'บิลงวดนี้บันทึกไปแล้วน้า ไม่หักซ้ำ' : 'ไม่เจอบิลนี้แล้ว', 'smart')];
     }
+    case 'await_txn_edit': {
+      const { txnId, field } = flow.context;
+      if (field === 'amount') {
+        const amount = parseBareAmount(input);
+        if (amount === null) return [mascotSays('พิมพ์แค่จำนวนเงินนะ เช่น 65 หรือ 1,250', 'thinking', [pb('ยกเลิก', 'cancel_flow')])];
+        await deps.repos.conversation.clear(userId);
+        return editTxn(ctx, txnId, { amountSatang: amount });
+      }
+      const note = input.trim();
+      if (note.length > 100) return [mascotSays('โน้ตยาวไปนิด ขอไม่เกิน 100 ตัวอักษรนะ', 'thinking', [pb('ยกเลิก', 'cancel_flow')])];
+      await deps.repos.conversation.clear(userId);
+      return editTxn(ctx, txnId, { note: note === '-' ? null : note });
+    }
+    case 'await_fc_edit': {
+      const { fixedCostId, field } = flow.context;
+      if (field === 'amount') {
+        const amount = parseBareAmount(input);
+        if (amount === null) return [mascotSays('พิมพ์แค่จำนวนเงินนะ เช่น 599 หรือ 6,500', 'thinking', [pb('ยกเลิก', 'cancel_flow')])];
+        await deps.repos.conversation.clear(userId);
+        return editFixedCost(ctx, fixedCostId, { amountSatang: amount }, `แก้ยอดเป็น ${formatBaht(amount)} ต่องวดแล้ว ✓`);
+      }
+      const name = input.trim().replace(/\s+/g, ' ');
+      if (!name || name.length > 60) return [mascotSays('ชื่อยาวได้ไม่เกิน 60 ตัวอักษรนะ', 'thinking', [pb('ยกเลิก', 'cancel_flow')])];
+      await deps.repos.conversation.clear(userId);
+      return editFixedCost(ctx, fixedCostId, { name }, `เปลี่ยนชื่อเป็น "${name}" แล้ว ✓`);
+    }
+    case 'await_category_name': {
+      await deps.repos.conversation.clear(userId);
+      return createOwnCategory(ctx, flow.context.kind, input, flow.context);
+    }
   }
 }
 
@@ -232,6 +268,37 @@ async function handleParsed(ctx: HandlerContext, parsed: ParseResult): Promise<M
   return [helpMessage()];
 }
 
+/** "☕ กาแฟ" → emoji + label. */
+export function splitEmoji(input: string): { emoji: string | null; label: string } {
+  const m = /^\s*(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)\s*(.*)$/su.exec(input);
+  return m ? { emoji: m[1]!, label: m[2]!.trim() } : { emoji: null, label: input.trim() };
+}
+
+async function createOwnCategory(ctx: HandlerContext, kind: 'income' | 'expense', input: string, apply: { draftId?: string; txnId?: string } = {}): Promise<Message[]> {
+  const { emoji, label } = splitEmoji(input);
+  try {
+    const c = await ctx.deps.categories.create(ctx.userId, kind, label, emoji);
+    const name = `${c.emoji} ${c.labelTh}`;
+    if (apply.draftId) {
+      const d = await ctx.deps.txns.updateDraft(ctx.userId, apply.draftId, { categoryId: c.id }, ctx.today).catch(() => null);
+      if (d) {
+        if (d.payload.note) await ctx.deps.repos.categoryRules.learn(ctx.userId, d.payload.note, c.id);
+        return [mascotSays(`เพิ่มหมวด ${name} แล้ว ✓`, 'happy'), confirmTransactionMessage(d.id, d.payload, ctx.today)];
+      }
+    }
+    if (apply.txnId) return [mascotSays(`เพิ่มหมวด ${name} แล้ว ✓`, 'happy'), ...(await editTxn(ctx, apply.txnId, { categoryId: c.id }))];
+    return [
+      mascotSays(`เพิ่มหมวด${kind === 'income' ? 'รายรับ' : 'รายจ่าย'} ${name} แล้ว ✓ ต่อไปพิมพ์ "${c.labelTh} 100" ชิกชิกจะจดเข้าหมวดนี้ให้เลย`, 'happy', [
+        pb('หมวดของฉัน', 'cat_list'),
+        pb(kind === 'income' ? 'จดรายรับ' : 'จดรายจ่าย', kind === 'income' ? 'add_income' : 'add_expense'),
+      ]),
+    ];
+  } catch (e) {
+    if (e instanceof ValidationError) return [mascotSays(e.message, 'thinking', [pb('หมวดของฉัน', 'cat_list')])];
+    throw e;
+  }
+}
+
 const toDraft = (p: TransactionProposal): TransactionDraft => ({
   type: p.type,
   amountSatang: p.amountSatang,
@@ -299,6 +366,17 @@ async function handleMessageLevel(ctx: HandlerContext, m: MessageParse): Promise
           const r = await deps.engagement.claim(userId, m.code);
           return [claimReply(r.status, r.status === 'ok' ? r.referrerName : null)];
         }
+        case 'add_category':
+          return createOwnCategory(ctx, m.categoryKind, m.label);
+        case 'categories':
+          return [categoriesManageMessage(await deps.repos.categories.list(userId))];
+        case 'advice_menu':
+          return [adviceMenuMessage()];
+        case 'edit_last_card': {
+          const last = await deps.txns.last(userId);
+          if (!last) return [mascotSays('ยังไม่มีรายการให้แก้เลยน้า', 'thinking')];
+          return [txnEditMessage(last, today)];
+        }
         case 'my_id':
           return [text(`LINE user ID ของคุณ (ใช้ตั้งค่าผู้ทดสอบ/ติดต่อทีมงาน):
 ${userId}`)];
@@ -349,6 +427,14 @@ export async function handleText(ctx: HandlerContext, input: string): Promise<Me
   // "ยกเลิก" always escapes any flow
   if (parsed.kind === 'query' && parsed.intent === 'cancel') return handleParsed(ctx, parsed);
 
+  // a money question ("ทำยังไงให้เงินงอกเงย", "เก็บเงินไม่อยู่ทำไงดี") → real answer with the user's numbers
+  const normalized = normalizeText(trimmed);
+  const topic = matchAdviceTopic(normalized);
+  if (topic) {
+    await ctx.deps.repos.conversation.clear(ctx.userId);
+    return showAdvice(ctx, topic);
+  }
+
   const flow = (await ctx.deps.repos.conversation.get(ctx.userId)) as FlowState | null;
   if (flow) {
     const handled = await handleFlow(ctx, flow, trimmed);
@@ -372,6 +458,11 @@ export async function handleText(ctx: HandlerContext, input: string): Promise<Me
 
   // Optional AI fallback: only for text the rules couldn't read. Its output becomes the same kind of
   // proposal the rules produce (amount must literally appear in the text) and still needs confirmation.
+  const question = parsed.kind === 'unknown' && looksLikeQuestion(normalized);
+  if (question && ctx.deps.ai?.advise && trimmed.length <= 500 && (await ctx.deps.plans.useAi(ctx.userId, ctx.today))) {
+    const answer = await ctx.deps.ai.advise(trimmed).catch(() => null);
+    if (isSafeAdvice(answer)) return [aiAdviceMessage(answer)];
+  }
   if (parsed.kind === 'unknown' && ctx.deps.ai && trimmed.length <= 500 && (await ctx.deps.plans.useAi(ctx.userId, ctx.today))) {
     const intent = await ctx.deps.ai.interpret(trimmed, await knownItems(ctx));
     if (intent) {
@@ -384,5 +475,7 @@ export async function handleText(ctx: HandlerContext, input: string): Promise<Me
       if (fromAi.kind !== 'unknown') return handleParsed(ctx, fromAi);
     }
   }
+  // an unanswered question: offer the topics instead of "didn't understand"
+  if (question) return [mascotSays('ชิกชิกยังตอบคำถามนี้ไม่ได้ตรงๆ แต่เรื่องพวกนี้ตอบได้เต็มที่เลย 👇', 'thinking'), adviceMenuMessage()];
   return handleParsed(ctx, parsed);
 }

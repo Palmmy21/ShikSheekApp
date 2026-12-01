@@ -27,6 +27,21 @@ import { claimReply, inviteMessage, referralRewardMessage, streakMilestoneMessag
 import { checkoutMessage, paidMessage, planLimitMessage, planStatusMessage, renewalMessage } from '../../src/presentation/line/flex/plans.ts';
 import { PlanLimitError } from '../../src/application/services/entitlement-service.ts';
 import { PLANS } from '../../src/domain/plans.ts';
+import { categoriesManageMessage, categoryNamePrompt, confirmDeleteCategoryMessage, fixedCostCategoryPicker, fixedCostEditMessage, fixedCostRemindPicker, txnCategoryPicker, txnEditMessage } from '../../src/presentation/line/flex/edit-cards.ts';
+import { adviceMenuMessage, adviceMessage, aiAdviceMessage } from '../../src/presentation/line/flex/advice.ts';
+import { ADVICE_TOPICS, buildAdvice, type AdviceFacts } from '../../src/application/advice/advice.ts';
+import type { Category } from '../../src/domain/entities/categories.ts';
+
+const OWN_CATS: Category[] = [
+  { id: 'c_abcdefghijkl', kind: 'expense', labelTh: 'กาแฟ', emoji: '☕', keywords: [], custom: true },
+  { id: 'c_bcdefghijklm', kind: 'expense', labelTh: 'ค่าขนมลูกคนเล็กที่โรงเรียน', emoji: '👶', keywords: [], custom: true },
+  { id: 'c_cdefghijklmn', kind: 'income', labelTh: 'ขายของออนไลน์', emoji: '💰', keywords: [], custom: true },
+];
+const ADVICE_FACTS: AdviceFacts = {
+  incomeSatang: 12_345_678_900, expenseSatang: 9_876_543_210, savingSatang: 1_000_000_000, savingsRateBp: 810,
+  avgMonthlyExpenseSatang: 9_000_000_000, emergencyTargetSatang: 27_000_000_000, emergencySavedSatang: 100_000,
+  topExpense: { label: '🛍️ ช้อปปิ้ง', amountSatang: 5_000_000_000 }, billsMonthlySatang: 123_456_700, billsCount: 12,
+};
 
 const U = 'U' + '0'.repeat(31) + '1';
 const TODAY = '2026-11-18';
@@ -92,7 +107,16 @@ export function buildSamples(): Record<string, Message[]> {
     history_empty: [historyMessage([], 0, false, TODAY)],
     start_entry: [startEntryMessage('expense'), startEntryMessage('income'), askAmountMessage('food')],
     delete_flow: [confirmDeleteMessage(txn({ fixedCostOccurrenceId: UUID }), TODAY), deletedMessage(txn({}))],
-    fixed_overview: [fixedCostOverviewMessage(fcSummaries)],
+    fixed_overview: [fixedCostOverviewMessage(fcSummaries, { activeCount: 12, monthlySatang: 123_456_789, dueSoonSatang: 98_765_432, dueSoonCount: 11, overdueSatang: 1_234_567 })],
+    fixed_overview_no_totals: [fixedCostOverviewMessage(fcSummaries)],
+    txn_edit: [txnEditMessage(txn({ note: LONG, amountSatang: 123_456_789 }), TODAY), txnEditMessage(txn({ fixedCostOccurrenceId: UUID }), TODAY), txnEditMessage(txn({ type: 'saving', categoryId: 'savings', savingsGoalId: UUID }), TODAY)],
+    txn_edit_picker: [txnCategoryPicker(txn({}), OWN_CATS)],
+    fc_edit: [fixedCostEditMessage(fc({ name: LONG, amountSatang: 123_456_789 }), '2026-11-25', TODAY), fixedCostCategoryPicker(fc({}), OWN_CATS), fixedCostRemindPicker(fc({}))],
+    categories: [categoriesManageMessage(OWN_CATS), categoriesManageMessage([]), categoryNamePrompt('income'), confirmDeleteCategoryMessage(OWN_CATS[0]!)],
+    category_picker_own: [categoryPickerMessage(UUID, 'expense', OWN_CATS), startEntryMessage('expense', OWN_CATS)],
+    advice_a: ADVICE_TOPICS.slice(0, 4).map((t) => adviceMessage(buildAdvice(t, ADVICE_FACTS))),
+    advice_b: ADVICE_TOPICS.slice(4).map((t) => adviceMessage(buildAdvice(t, ADVICE_FACTS))),
+    advice_new_user: [adviceMessage(buildAdvice('grow', { ...ADVICE_FACTS, incomeSatang: 0, expenseSatang: 0, savingSatang: 0, savingsRateBp: null, avgMonthlyExpenseSatang: null, emergencyTargetSatang: null, topExpense: null, billsCount: 0, billsMonthlySatang: 0 })), adviceMenuMessage(), aiAdviceMessage('• ข้อแรก\n• ข้อสอง')],
     fixed_overview_empty: [fixedCostOverviewMessage([])],
     fixed_detail: [fixedCostDetailMessage(fc(), [occ(), occ({ status: 'paid', dueDate: '2026-10-25' }), occ({ status: 'skipped', dueDate: '2026-09-25' })], TODAY)],
     fixed_detail_paused: [fixedCostDetailMessage(fc({ status: 'paused', name: LONG }), [], TODAY)],

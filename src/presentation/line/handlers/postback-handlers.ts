@@ -8,7 +8,7 @@ import { getCategory } from '../../../domain/entities/categories.ts';
 import type { FixedCostProposal, GoalProposal } from '../../../application/parser/setup-parsers.ts';
 import { ValidationError } from '../../../application/services/transaction-service.ts';
 import type { Message } from '../../../infrastructure/line/messages.ts';
-import { text } from '../../../infrastructure/line/messages.ts';
+import { quickReply, text } from '../../../infrastructure/line/messages.ts';
 import type { HandlerContext } from '../context.ts';
 import type { ActionName, ActionParams } from '../postback.ts';
 import { pb } from '../flex/actions.ts';
@@ -39,13 +39,16 @@ import {
   showWeekSummary,
 } from './views.ts';
 import { exportUserData } from './privacy.ts';
-import { scanPrompt, showInvite, showPlans, showWealthPlan } from './views.ts';
+import { scanPrompt, showAdvice, showInvite, showPlans, showWealthPlan } from './views.ts';
+import { adviceMenuMessage } from '../flex/advice.ts';
 import { savedToGoalText } from '../flex/wealth.ts';
 import type { SaveResult } from '../../../application/services/wealth-service.ts';
 import { PLANS, PRICES } from '../../../domain/plans.ts';
 import { checkoutMessage, paidMessage } from '../flex/plans.ts';
 import { confirmEdit, pickEditTarget } from './edit-handler.ts';
 import { createImportService } from '../../../application/services/import-service.ts';
+import { categoriesManageMessage, categoryNamePrompt, confirmDeleteCategoryMessage, fixedCostCategoryPicker, fixedCostEditMessage, fixedCostRemindPicker, txnCategoryPicker, txnEditMessage } from '../flex/edit-cards.ts';
+import { formatThaiShort } from '../../../domain/dates.ts';
 
 export const FIXED_COST_DRAFT_KIND = 'fixed_cost';
 export const GOAL_DRAFT_KIND = 'goal';
@@ -59,11 +62,11 @@ export const postbackHandlers: Handlers = {
   dashboard: (ctx) => showDashboard(ctx),
   add_expense: async (ctx) => {
     await ctx.deps.repos.conversation.set(ctx.userId, 'await_entry', { type: 'expense' });
-    return [startEntryMessage('expense')];
+    return [startEntryMessage('expense', await own(ctx))];
   },
   add_income: async (ctx) => {
     await ctx.deps.repos.conversation.set(ctx.userId, 'await_entry', { type: 'income' });
-    return [startEntryMessage('income')];
+    return [startEntryMessage('income', await own(ctx))];
   },
   fixed_costs: (ctx) => showFixedCosts(ctx),
   budgets: (ctx) => showBudgets(ctx),
@@ -95,6 +98,7 @@ export const postbackHandlers: Handlers = {
   },
   txn_pick_category: async (ctx, { id, c }) => {
     try {
+      await ctx.deps.categories.assertUsable(ctx.userId, c);
       const d = await ctx.deps.txns.updateDraft(ctx.userId, id, { categoryId: c }, ctx.today);
       if (!d) return [staleActionMessage()];
       // learn: next time this description gets this category automatically
@@ -108,7 +112,7 @@ export const postbackHandlers: Handlers = {
   txn_change_category: async (ctx, { id }) => {
     const d = await ctx.deps.txns.getDraft(ctx.userId, id);
     if (!d || d.status !== 'pending' || d.payload.type === 'saving') return [staleActionMessage()];
-    return [categoryPickerMessage(id, d.payload.type)];
+    return [categoryPickerMessage(id, d.payload.type, await own(ctx))];
   },
   txn_pick_date: async (ctx, { id, d }) => {
     if (!d) return [staleActionMessage()];
@@ -125,7 +129,7 @@ export const postbackHandlers: Handlers = {
     }
   },
   txn_start_category: async (ctx, { t, c }) => {
-    if (getCategory(c).kind !== t) return [staleActionMessage()];
+    if (!(await usable(ctx, c, t))) return [staleActionMessage()];
     await ctx.deps.repos.conversation.set(ctx.userId, 'await_amount', { type: t, categoryId: c });
     return [askAmountMessage(c)];
   },
@@ -144,7 +148,7 @@ export const postbackHandlers: Handlers = {
     try {
       const d = await ctx.deps.txns.updateDraft(ctx.userId, id, { type: t }, ctx.today);
       if (!d) return [staleActionMessage()];
-      return [confirmTransactionMessage(d.id, d.payload, ctx.today), categoryPickerMessage(d.id, t)];
+      return [confirmTransactionMessage(d.id, d.payload, ctx.today), categoryPickerMessage(d.id, t, await own(ctx))];
     } catch (e) {
       if (e instanceof ValidationError) return say(e.message, 'thinking');
       throw e;
@@ -217,8 +221,9 @@ export const postbackHandlers: Handlers = {
   fc_bills: (ctx) => showUpcomingBills(ctx, 14),
 
   // ── budgets & goals ──
-  budget_add: async () => [budgetCategoryPickerMessage()],
+  budget_add: async (ctx) => [budgetCategoryPickerMessage(await own(ctx))],
   budget_pick_category: async (ctx, { c }) => {
+    if (c !== 'total' && !(await usable(ctx, c, 'expense'))) return [staleActionMessage()];
     await ctx.deps.plans.assertCanAdd(ctx.userId, 'category_budget', c);
     await ctx.deps.repos.conversation.set(ctx.userId, 'await_budget_amount', { categoryId: c });
     return [text(`ตั้งงบ ${c === 'total' ? '🧺 รวมทั้งเดือน' : categoryLabel(c)} เดือนละเท่าไหร่? พิมพ์จำนวนเงินมาได้เลย`)];
@@ -329,6 +334,8 @@ export const postbackHandlers: Handlers = {
     const early = p === 'plus' ? ` พร้อมราคาผู้ใช้กลุ่มแรก ฿${PRICES.plus.earlyBirdYearly}/ปี (ล็อกราคาตลอด)` : '';
     return [mascotSays(fresh ? `จดชื่อไว้แล้ว! ตอนนี้ ${PLANS[p].label} ยังไม่เปิดรับชำระเงิน ชิกชิกจะทักไปบอกทันทีที่เปิด${early} 🐔` : `ชิกชิกจดไว้แล้วน้า จะบอกทันทีที่ ${PLANS[p].label} เปิดให้สมัคร`, 'celebrating', [pb('แพ็กเกจของฉัน', 'plans'), pb('ภาพรวม', 'dashboard')])];
   },
+  advice: (ctx, { t }) => showAdvice(ctx, t),
+  advice_menu: async () => [adviceMenuMessage()],
   cancel_flow: async (ctx) => {
     await ctx.deps.repos.conversation.clear(ctx.userId);
     return say('โอเค ไม่เป็นไรจ้า', 'happy');
@@ -358,12 +365,130 @@ export const postbackHandlers: Handlers = {
     await ctx.deps.repos.pending.cancelAllPending(ctx.userId, 'transaction');
     return afterTransactionSaved(ctx, r.transaction);
   },
+
+  // ── edit a saved entry ──
+  txn_edit: async (ctx, { id }) => {
+    const t = await ctx.deps.txns.get(ctx.userId, id);
+    if (!t || t.deletedAt) return say('รายการนี้ถูกลบไปแล้วน้า', 'thinking');
+    return [txnEditMessage(t, ctx.today)];
+  },
+  te_amount: async (ctx, { id }) => {
+    const t = await ctx.deps.txns.get(ctx.userId, id);
+    if (!t || t.deletedAt) return [staleActionMessage()];
+    await ctx.deps.repos.conversation.set(ctx.userId, 'await_txn_edit', { txnId: id, field: 'amount' });
+    return [text(`ยอดที่ถูกต้องคือเท่าไหร่? (ตอนนี้ ${formatBaht(t.amountSatang)}) พิมพ์จำนวนเงินมาได้เลย`, quickReply([pb('ยกเลิก', 'cancel_flow', {}, { displayText: 'ยกเลิก' })]))];
+  },
+  te_note: async (ctx, { id }) => {
+    const t = await ctx.deps.txns.get(ctx.userId, id);
+    if (!t || t.deletedAt) return [staleActionMessage()];
+    await ctx.deps.repos.conversation.set(ctx.userId, 'await_txn_edit', { txnId: id, field: 'note' });
+    return [text(`พิมพ์โน้ตใหม่มาได้เลย${t.note ? ` (ตอนนี้ "${t.note}")` : ''} หรือพิมพ์ "-" เพื่อลบโน้ต`, quickReply([pb('ยกเลิก', 'cancel_flow', {}, { displayText: 'ยกเลิก' })]))];
+  },
+  te_cat: async (ctx, { id }) => {
+    const t = await ctx.deps.txns.get(ctx.userId, id);
+    if (!t || t.deletedAt || t.type === 'saving') return [staleActionMessage()];
+    return [txnCategoryPicker(t, await own(ctx))];
+  },
+  te_set_cat: (ctx, { id, c }) => editTxn(ctx, id, { categoryId: c }),
+  te_date: async (ctx, { id, d }) => (d ? editTxn(ctx, id, { txnDate: d }) : [staleActionMessage()]),
+  te_type: (ctx, { id, t }) => editTxn(ctx, id, { type: t }),
+
+  // ── own categories ──
+  cat_add: async (ctx, { t, d, x }) => {
+    await ctx.deps.repos.conversation.set(ctx.userId, 'await_category_name', { kind: t, ...(d ? { draftId: d } : {}), ...(x ? { txnId: x } : {}) });
+    return [categoryNamePrompt(t)];
+  },
+  cat_list: async (ctx) => [categoriesManageMessage(await own(ctx))],
+  cat_delete: async (ctx, { id }) => {
+    const c = await ctx.deps.repos.categories.get(ctx.userId, id);
+    return c && !c.archived ? [confirmDeleteCategoryMessage(c)] : [staleActionMessage()];
+  },
+  cat_delete_confirm: async (ctx, { id }) => {
+    if (!(await ctx.deps.categories.remove(ctx.userId, id))) return [staleActionMessage()];
+    return [mascotSays('ลบหมวดแล้วจ้า รายการเก่ายังอยู่ครบ', 'happy'), categoriesManageMessage(await own(ctx))];
+  },
+
+  // ── edit a bill ──
+  fc_edit: async (ctx, { id }) => showFixedCostEdit(ctx, id),
+  fce_amount: async (ctx, { id }) => {
+    const fc = await ctx.deps.repos.fixedCosts.get(ctx.userId, id);
+    if (!fc) return [staleActionMessage()];
+    await ctx.deps.repos.conversation.set(ctx.userId, 'await_fc_edit', { fixedCostId: id, field: 'amount' });
+    return [text(`"${fc.name}" ยอดใหม่ต่องวดเท่าไหร่? (ตอนนี้ ${formatBaht(fc.amountSatang)})`, quickReply([pb('ยกเลิก', 'cancel_flow', {}, { displayText: 'ยกเลิก' })]))];
+  },
+  fce_name: async (ctx, { id }) => {
+    const fc = await ctx.deps.repos.fixedCosts.get(ctx.userId, id);
+    if (!fc) return [staleActionMessage()];
+    await ctx.deps.repos.conversation.set(ctx.userId, 'await_fc_edit', { fixedCostId: id, field: 'name' });
+    return [text(`ตั้งชื่อใหม่ให้ "${fc.name}" ว่าอะไรดี?`, quickReply([pb('ยกเลิก', 'cancel_flow', {}, { displayText: 'ยกเลิก' })]))];
+  },
+  fce_date: async (ctx, { id, d }) => (d ? editFixedCost(ctx, id, { nextDueDate: d }, `ย้ายบิลครั้งถัดไปเป็น ${formatThaiShort(d, true)} แล้ว ✓`) : [staleActionMessage()]),
+  fce_cat: async (ctx, { id }) => {
+    const fc = await ctx.deps.repos.fixedCosts.get(ctx.userId, id);
+    return fc ? [fixedCostCategoryPicker(fc, await own(ctx))] : [staleActionMessage()];
+  },
+  fce_set_cat: async (ctx, { id, c }) => {
+    if (!(await usable(ctx, c, 'expense'))) return [staleActionMessage()];
+    return editFixedCost(ctx, id, { categoryId: c }, `เปลี่ยนหมวดเป็น ${categoryLabel(c)} แล้ว ✓`);
+  },
+  fce_remind: async (ctx, { id, n }) => {
+    if (n === undefined) {
+      const fc = await ctx.deps.repos.fixedCosts.get(ctx.userId, id);
+      return fc ? [fixedCostRemindPicker(fc)] : [staleActionMessage()];
+    }
+    return editFixedCost(ctx, id, { remindDaysBefore: n }, n ? `จะเตือนก่อนครบกำหนด ${n} วัน ✓` : 'จะเตือนในวันที่ครบกำหนด ✓');
+  },
+
   draft_cancel: async (ctx, { id }) => {
     await ctx.deps.repos.pending.resolve(ctx.userId, id, 'cancelled');
     await ctx.deps.repos.conversation.clear(ctx.userId);
     return say(await ctx.deps.personality.comment('cancelled', id), 'happy');
   },
 };
+
+/** The user's own categories (also registers their labels). */
+const own = (ctx: HandlerContext) => ctx.deps.repos.categories.list(ctx.userId);
+
+async function usable(ctx: HandlerContext, c: string, kind?: 'income' | 'expense'): Promise<boolean> {
+  try {
+    await ctx.deps.categories.assertUsable(ctx.userId, c, kind);
+    return true;
+  } catch (e) {
+    if (e instanceof ValidationError) return false;
+    throw e;
+  }
+}
+
+/** Apply an edit to a saved entry and show the updated edit card. */
+export async function editTxn(ctx: HandlerContext, id: string, patch: Parameters<HandlerContext['deps']['txns']['edit']>[2]): Promise<Message[]> {
+  try {
+    if (patch.categoryId) await ctx.deps.categories.assertUsable(ctx.userId, patch.categoryId);
+    const t = await ctx.deps.txns.edit(ctx.userId, id, patch, ctx.today);
+    if (!t) return say('รายการนี้ถูกลบไปแล้วน้า', 'thinking');
+    return [mascotSays('แก้ไขแล้ว ✓', 'happy', [pb('ดูประวัติ', 'txn_history', { p: 0 }), pb('ภาพรวม', 'dashboard')]), txnEditMessage(t, ctx.today)];
+  } catch (e) {
+    if (e instanceof ValidationError) return say(e.message, 'thinking');
+    throw e;
+  }
+}
+
+export async function showFixedCostEdit(ctx: HandlerContext, id: string): Promise<Message[]> {
+  const fc = await ctx.deps.repos.fixedCosts.get(ctx.userId, id);
+  if (!fc) return [staleActionMessage()];
+  const summary = (await ctx.deps.fixedCosts.list(ctx.userId, ctx.today)).find((s) => s.fixedCost.id === id);
+  return [fixedCostEditMessage(fc, summary?.overdue[0]?.dueDate ?? summary?.next?.dueDate ?? null, ctx.today)];
+}
+
+export async function editFixedCost(ctx: HandlerContext, id: string, patch: Parameters<HandlerContext['deps']['fixedCosts']['edit']>[2], done: string): Promise<Message[]> {
+  try {
+    const fc = await ctx.deps.fixedCosts.edit(ctx.userId, id, patch, ctx.today);
+    if (!fc) return [staleActionMessage()];
+    return [mascotSays(done, 'discipline'), ...(await showFixedCostEdit(ctx, id))];
+  } catch (e) {
+    if (e instanceof ValidationError) return say(e.message, 'thinking');
+    throw e;
+  }
+}
 
 /** Exposed for tests: dates the user may pick for a transaction. */
 export const dateBounds = (today: string) => ({ min: addDays(today, -366), max: addDays(today, 31) });

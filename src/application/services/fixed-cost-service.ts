@@ -3,7 +3,7 @@
  * Reminders never create transactions; only an explicit, confirmed "paid" does.
  */
 import { addDays, makeDateClamped, maxDate, parseLocalDate, type LocalDate } from '../../domain/dates.ts';
-import { toOccurrenceView, type OccurrenceView } from '../../domain/calculations/bills.ts';
+import { billTotals, toOccurrenceView, type BillTotals, type OccurrenceView } from '../../domain/calculations/bills.ts';
 import type { FixedCost, FixedCostOccurrence, Transaction } from '../../domain/entities/index.ts';
 import { isValidPositiveAmount, type Satang } from '../../domain/money.ts';
 import { nextOccurrenceOnOrAfter, occurrencesBetween, validateRule, type RecurrenceRule } from '../../domain/recurrence.ts';
@@ -111,6 +111,44 @@ export function createFixedCostService(sql: Sql, repos: Repos = createRepos(sql)
         }
         return { fixedCost: fc, next, overdue };
       });
+    },
+
+    /** Totals for the bills overview: monthly equivalent of all active bills + what is due soon. */
+    async totals(userId: string, today: LocalDate): Promise<BillTotals> {
+      const costs = await repos.fixedCosts.list(userId);
+      const occ = await repos.fixedCosts.listOccurrencesForPeriod(userId, addDays(today, -366), addDays(today, 30));
+      return billTotals(costs, occ, today, 30);
+    },
+
+    /**
+     * Edit a bill. Amount changes apply to this and future unpaid bills; a new next due date moves the
+     * schedule (the recurrence is re-anchored there, already-paid periods are never billed again).
+     */
+    async edit(
+      userId: string,
+      fixedCostId: string,
+      patch: { name?: string; amountSatang?: Satang; categoryId?: string; remindDaysBefore?: number; nextDueDate?: LocalDate },
+      today: LocalDate,
+    ): Promise<FixedCost | null> {
+      const fc = await repos.fixedCosts.get(userId, fixedCostId);
+      if (!fc) return null;
+      const name = patch.name?.trim();
+      if (patch.name !== undefined && (!name || name.length > 60)) throw new ValidationError('name', 'ชื่อต้องยาว 1-60 ตัวอักษร');
+      if (patch.remindDaysBefore !== undefined && (!Number.isInteger(patch.remindDaysBefore) || patch.remindDaysBefore < 0 || patch.remindDaysBefore > 14)) {
+        throw new ValidationError('remind', 'เตือนล่วงหน้าได้ 0-14 วัน');
+      }
+      if (patch.nextDueDate !== undefined && patch.nextDueDate < today) throw new ValidationError('date', 'วันครบกำหนดต้องเป็นวันนี้หรืออนาคต');
+      if (patch.nextDueDate !== undefined && fc.endDate && patch.nextDueDate > fc.endDate) throw new ValidationError('date', 'เลยวันสิ้นสุดของบิลนี้แล้ว');
+      if (name !== undefined || patch.categoryId !== undefined || patch.remindDaysBefore !== undefined) {
+        await repos.fixedCosts.updateFields(userId, fixedCostId, { name: name ?? null, categoryId: patch.categoryId ?? null, remindDaysBefore: patch.remindDaysBefore ?? null });
+      }
+      if (patch.amountSatang !== undefined && patch.amountSatang !== fc.amountSatang) await service.updateAmount(userId, fixedCostId, patch.amountSatang, today);
+      if (patch.nextDueDate !== undefined) {
+        await repos.fixedCosts.reanchor(userId, fixedCostId, patch.nextDueDate, today);
+      }
+      const updated = await repos.fixedCosts.get(userId, fixedCostId);
+      if (updated && patch.nextDueDate !== undefined) await service.generateFor(updated, addDays(today, GENERATION_HORIZON_DAYS));
+      return updated;
     },
 
     async detail(userId: string, fixedCostId: string) {

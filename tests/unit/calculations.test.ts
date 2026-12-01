@@ -308,3 +308,17 @@ describe('bill selection', () => {
     expect(picked.map((o) => o.dueDate)).toEqual(['2026-11-17', '2026-11-18', '2026-11-21']);
   });
 });
+
+describe('monthlyEquivalentSatang', async () => {
+  const { monthlyEquivalentSatang } = await import('../../src/domain/calculations/bills.ts');
+  const fc = (frequency: 'weekly' | 'monthly' | 'yearly' | 'custom', interval: number, amountSatang: number, status: 'active' | 'paused' = 'active') => ({ frequency, interval, amountSatang, status });
+  it('normalises every schedule to a month in integer satang', () => {
+    expect(monthlyEquivalentSatang(fc('monthly', 1, 650_000))).toBe(650_000);
+    expect(monthlyEquivalentSatang(fc('monthly', 3, 90_000))).toBe(30_000);
+    expect(monthlyEquivalentSatang(fc('weekly', 1, 30_000))).toBe(130_000);
+    expect(monthlyEquivalentSatang(fc('yearly', 1, 1_800_000))).toBe(150_000);
+    expect(monthlyEquivalentSatang(fc('custom', 10, 6_000))).toBe(18_250);
+    expect(monthlyEquivalentSatang(fc('yearly', 1, 1_000))).toBe(83); // 83.33 → 83
+    expect(monthlyEquivalentSatang(fc('monthly', 1, 650_000, 'paused'))).toBe(0);
+  });
+});

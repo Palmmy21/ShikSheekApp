@@ -1,7 +1,8 @@
 'use client';
 /** Bottom sheet for adding or editing a transaction. Amount is sent as text and parsed exactly server-side. */
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Trash2, X } from 'lucide-react';
+import { Check, Plus, Trash2, X } from 'lucide-react';
+import { CategoryForm } from './Categories';
 import type { Category, Txn } from '@/lib/liff-api';
 import { CategoryIcon } from '@/components/icons';
 
@@ -37,7 +38,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
 }
 
 export function TxnSheet({
-  open, onClose, categories, today, editing, onSubmit, onDelete,
+  open, onClose, categories, today, editing, onSubmit, onDelete, onCategoryAdded,
 }: {
   open: boolean;
   onClose: () => void;
@@ -46,7 +47,9 @@ export function TxnSheet({
   editing: Txn | null;
   onSubmit: (input: TxnInput) => Promise<void>;
   onDelete?: (t: Txn) => Promise<void>;
+  onCategoryAdded?: (c: Category) => void;
 }) {
+  const [addingCat, setAddingCat] = useState(false);
   const [type, setType] = useState<'income' | 'expense'>('expense');
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState('food');
@@ -58,6 +61,7 @@ export function TxnSheet({
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setAddingCat(false);
     if (editing && editing.type !== 'saving') {
       setType(editing.type);
       setAmount((editing.amount.satang / 100).toFixed(2).replace(/\.00$/, ''));
@@ -113,11 +117,20 @@ export function TxnSheet({
           <div className="catgrid">
             {cats.map((c) => (
               <button type="button" key={c.id} className={`catpick${categoryId === c.id ? ' is-on' : ''}`} onClick={() => setCategoryId(c.id)} aria-pressed={categoryId === c.id}>
-                <CategoryIcon id={c.id} size={34} />
+                <CategoryIcon id={c.id} emoji={c.emoji} size={34} />
                 <span>{c.label}</span>
               </button>
             ))}
+            {onCategoryAdded && !addingCat && (
+              <button type="button" className="catpick catpick--add" onClick={() => setAddingCat(true)}>
+                <span className="ico ico--brown" style={{ width: 34, height: 34 }} aria-hidden="true"><Plus size={17} /></span>
+                <span>เพิ่มหมวด</span>
+              </button>
+            )}
           </div>
+          {addingCat && onCategoryAdded && (
+            <CategoryForm kind={type} onCancel={() => setAddingCat(false)} onDone={(c) => { onCategoryAdded(c); setCategoryId(c.id); setAddingCat(false); }} />
+          )}
         </div>
         <label className="field">
           <span>โน้ต</span>

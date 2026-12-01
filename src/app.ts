@@ -17,6 +17,7 @@ import { createStoryService } from './application/services/story-service.ts';
 import { createDreamService } from './application/services/dream-service.ts';
 import { createFinanceService } from './application/services/finance-service.ts';
 import { createFixedCostService } from './application/services/fixed-cost-service.ts';
+import { createCategoryService } from './application/services/category-service.ts';
 import { createTransactionService } from './application/services/transaction-service.ts';
 import { createRepos } from './infrastructure/db/repositories/index.ts';
 import type { Sql } from './infrastructure/db/sql.ts';
@@ -69,6 +70,7 @@ export function createAppDeps(
     repos,
     txns: createTransactionService(sql, repos),
     fixedCosts: createFixedCostService(sql, repos),
+    categories: createCategoryService(sql, repos),
     finance,
     plans,
     wealth: createWealthService(repos, finance, plans),

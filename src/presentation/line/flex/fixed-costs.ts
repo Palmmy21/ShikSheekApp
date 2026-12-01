@@ -2,7 +2,7 @@
  * Fixed Cost templates: overview, detail, pay confirmation, upcoming bills, reminders, create-confirm.
  */
 import { formatThaiShort, type LocalDate } from '../../../domain/dates.ts';
-import type { OccurrenceView } from '../../../domain/calculations/bills.ts';
+import type { BillTotals, OccurrenceView } from '../../../domain/calculations/bills.ts';
 import { getCategory } from '../../../domain/entities/categories.ts';
 import type { FixedCost, FixedCostOccurrence } from '../../../domain/entities/index.ts';
 import { formatBaht } from '../../../domain/money.ts';
@@ -45,7 +45,7 @@ export function billLine(o: OccurrenceView, name: string): FlexComponent {
   );
 }
 
-export function fixedCostOverviewMessage(items: FixedCostSummary[]): FlexMessage {
+export function fixedCostOverviewMessage(items: FixedCostSummary[], totals?: BillTotals): FlexMessage {
   if (items.length === 0) {
     return flex(
       'ยังไม่มีค่าใช้จ่ายประจำ',
@@ -76,12 +76,20 @@ export function fixedCostOverviewMessage(items: FixedCostSummary[]): FlexMessage
       { spacing: 'md', action: pb('ดู', 'fc_detail', { id: fc.id }), paddingTop: '6px', paddingBottom: '6px' },
     );
   });
-  const monthly = items.filter((i) => i.fixedCost.status === 'active' && i.fixedCost.frequency === 'monthly' && i.fixedCost.interval === 1).reduce((s, i) => s + i.fixedCost.amountSatang, 0);
+  const summary = totals
+    ? [
+        card([
+          row('รวมต่อเดือน (เฉลี่ย)', formatBaht(totals.monthlySatang), { bold: true }),
+          row(`ต้องจ่ายใน 30 วัน (${totals.dueSoonCount} บิล)`, formatBaht(totals.dueSoonSatang)),
+          ...(totals.overdueSatang ? [row('เลยกำหนดแล้ว', formatBaht(totals.overdueSatang), { bold: true, valueColor: BRAND.red })] : []),
+        ], { backgroundColor: BRAND.softYellow }),
+      ]
+    : [];
   return flex(
-    'ค่าใช้จ่ายประจำ',
+    totals ? `ค่าใช้จ่ายประจำ รวมเดือนละ ${formatBaht(totals.monthlySatang)}` : 'ค่าใช้จ่ายประจำ',
     bubble({
-      header: header('ค่าใช้จ่ายประจำ', `${items.length} รายการ`, mascotUrl('discipline'), monthly ? { subtitle: `รายเดือนรวม ${formatBaht(monthly)}` } : {}),
-      body: [card(rows, { spacing: 'none' }), txt('แตะที่รายการเพื่อดู/จ่าย/หยุด', { size: 'xxs', color: BRAND.muted, align: 'center' })],
+      header: header('ค่าใช้จ่ายประจำ', `${items.length} รายการ`, mascotUrl('discipline'), totals ? { subtitle: `รวมเดือนละ ${formatBaht(totals.monthlySatang)}` } : {}),
+      body: [...summary, card(rows, { spacing: 'none' }), txt(items.length > 12 ? `แสดง 12 จาก ${items.length} รายการ · แตะเพื่อดู/แก้ไข/จ่าย` : 'แตะที่รายการเพื่อดู/แก้ไข/จ่าย', { size: 'xxs', color: BRAND.muted, align: 'center' })],
       footer: [
         hbox([
           button(pb('➕ เพิ่ม', 'fc_add', {}, { inputOption: 'openKeyboard' }), 'primary', { flex: 1 }),
@@ -103,6 +111,7 @@ export function fixedCostDetailMessage(fc: FixedCost, recent: FixedCostOccurrenc
     footer.push(button(pb(`✅ จ่ายงวด ${formatThaiShort(actionable.dueDate)}`, 'fc_pay', { id: actionable.id })));
     footer.push(button(pb('ข้ามงวดนี้', 'fc_skip', { id: actionable.id }, { displayText: 'ข้ามงวดนี้' }), 'secondary'));
   }
+  footer.push(button(pb('✏️ แก้ไขบิลนี้', 'fc_edit', { id: fc.id }), footer.length ? 'secondary' : 'primary'));
   footer.push(
     hbox([
       fc.status === 'active'

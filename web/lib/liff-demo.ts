@@ -9,7 +9,8 @@ const categories = [
   ['family', 'expense', 'ครอบครัว/ให้'], ['pet', 'expense', 'สัตว์เลี้ยง'], ['other_expense', 'expense', 'อื่นๆ'],
   ['salary', 'income', 'เงินเดือน'], ['bonus', 'income', 'โบนัส'], ['freelance', 'income', 'งานเสริม'], ['gift_income', 'income', 'ได้รับเงิน'],
   ['investment', 'income', 'ลงทุน/ดอกเบี้ย'], ['refund', 'income', 'เงินคืน'], ['other_income', 'income', 'รายรับอื่นๆ'], ['savings', 'saving', 'เงินออม'],
-].map(([id, kind, label]) => ({ id, kind, label, emoji: '' }));
+].map(([id, kind, label]) => ({ id, kind, label, emoji: '' }))
+  .concat([{ id: 'c_demo0coffee01', kind: 'expense', label: 'กาแฟ', emoji: '☕', custom: true } as never]);
 
 const daily = Array.from({ length: 30 }, (_, i) => {
   const d = `2026-11-${String(i + 1).padStart(2, '0')}`;
@@ -77,11 +78,15 @@ const ROUTES: Record<string, unknown> = {
     budgets,
   },
   '/reports/month': { period: { key: '2026-11', start: '2026-11-01', end: '2026-11-30', previousKey: '2026-10' }, income: m(2500000), expense: m(432000), saving: m(110100), net: m(1957900), expenseChange: m(-34500), categories: [], daily, budgets },
-  '/fixed-costs': [
-    { id: 'f1', name: 'ค่าห้อง', amount: m(650000), category: cat('home', 'บ้าน/ของใช้'), schedule: 'ทุกเดือน วันที่ 25', status: 'active', remindDaysBefore: 1, next: { occurrenceId: 'o1', dueDate: '2026-11-25', status: 'upcoming', amount: m(650000) }, overdue: [] },
-    { id: 'f2', name: 'Netflix', amount: m(41900), category: cat('entertainment', 'บันเทิง'), schedule: 'ทุกเดือน วันที่ 19', status: 'active', remindDaysBefore: 1, next: { occurrenceId: 'o2', dueDate: '2026-11-19', status: 'upcoming', amount: m(41900) }, overdue: [] },
-    { id: 'f3', name: 'ยิม', amount: m(30000), category: cat('health', 'สุขภาพ'), schedule: 'ทุกสัปดาห์ วันจันทร์', status: 'paused', remindDaysBefore: 1, next: null, overdue: [] },
-  ],
+  '/fixed-costs': {
+    items: [
+      { id: 'f1', name: 'ค่าห้องคอนโดใกล้รถไฟฟ้าสายสีม่วง', amount: m(650000), category: cat('home', 'บ้าน/ของใช้'), schedule: 'ทุกเดือน วันที่ 25', status: 'active', remindDaysBefore: 1, next: { occurrenceId: 'o1', dueDate: '2026-11-25', status: 'upcoming', amount: m(650000) }, overdue: [], frequency: 'monthly', interval: 1, monthlyEquivalent: m(650000) },
+      { id: 'f2', name: 'Netflix', amount: m(41900), category: cat('entertainment', 'บันเทิง'), schedule: 'ทุกเดือน วันที่ 19', status: 'active', remindDaysBefore: 1, next: { occurrenceId: 'o2', dueDate: '2026-11-19', status: 'upcoming', amount: m(41900) }, overdue: [{ occurrenceId: 'o0', dueDate: '2026-10-19', amount: m(41900) }], frequency: 'monthly', interval: 1, monthlyEquivalent: m(41900) },
+      { id: 'f3', name: 'ยิม', amount: m(30000), category: cat('health', 'สุขภาพ'), schedule: 'ทุกสัปดาห์ วันจันทร์', status: 'paused', remindDaysBefore: 1, next: null, overdue: [], frequency: 'weekly', interval: 1, monthlyEquivalent: m(0) },
+      { id: 'f4', name: 'ประกันรถ', amount: m(1800000), category: cat('bills', 'บิล/ค่าบริการ'), schedule: 'ทุกปี 10 มี.ค.', status: 'active', remindDaysBefore: 7, next: { occurrenceId: null, dueDate: '2027-03-10', status: 'upcoming', amount: m(1800000) }, overdue: [], frequency: 'yearly', interval: 1, monthlyEquivalent: m(150000) },
+    ],
+    totals: { activeCount: 3, monthly: m(841900), dueSoon: m(733700), dueSoonCount: 3, overdue: m(41900) },
+  },
   '/budgets': { period: { start: '2026-11-01', end: '2026-11-30' }, items: budgets },
   '/goals': [
     { id: 'g1', name: 'เที่ยวญี่ปุ่น', target: m(3000000), saved: m(900000), monthlyReserve: m(300000), progressPercent: 30, isReached: false, periodsToGoal: 7 },

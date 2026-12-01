@@ -3,7 +3,7 @@
  * Output is a structured proposal; nothing is saved until the user confirms.
  */
 import { addDays, type LocalDate } from '../../domain/dates.ts';
-import { CATEGORIES, defaultCategoryFor, type Category } from '../../domain/entities/categories.ts';
+import { CATEGORIES, defaultCategoryFor, getCategory, type Category } from '../../domain/entities/categories.ts';
 import type { TransactionType } from '../../domain/entities/index.ts';
 import { isValidPositiveAmount, type Satang } from '../../domain/money.ts';
 import { extractDate } from './dates.ts';
@@ -64,6 +64,11 @@ export function matchCategory(text: string, kind?: Category['kind']): { category
 }
 
 const INCOME_HINT = /^(ได้|รับ)|ได้เงิน|ได้รับ|รายรับ|เงินเข้า|เงินออก(?=เดือน)|ขายได้|ถูกหวย|ถูกลอตเตอรี่/;
+/** People who give the user money: "เมียให้", "แม่โอนมา", "ได้ค่าขนมจากพ่อ" → income (gift). */
+const GIVER = '(?:พ่อ|แม่|ป๊า|ม๊า|เมีย|ภรรยา|ภริยา|สามี|ผัว|แฟน|ลูก|ปู่|ย่า|ตา|ยาย|ป้า|ลุง|น้า|อา|พี่|น้อง|เพื่อน|ญาติ|ที่บ้าน|เจ้านาย|หัวหน้า|บริษัท|ลูกค้า|คุณ\\S+)';
+const GIFT_INCOME = new RegExp(`^(?:ได้\\s*)?(?:${GIVER}(?:\\s*(?:ฉัน|เรา|ผม|หนู|เค้า|เขา))?\\s*(?:ให้|โอน(?:มา|ให้)?|ส่งมา|โอนเงิน)|.*(?:จาก|มาจาก)\\s*${GIVER})`);
+/** "ได้เงิน…", "ได้ค่า…", "ได้รับ…" at the start always means money came in. */
+const STRONG_INCOME = /^(ได้\s*(เงิน|ค่า|รับ|โบนัส|ทิป|ซอง)|รับเงิน|เงินเข้า)/;
 const SAVING_HINT = /^(ออม|เก็บเงิน|ฝากเงิน)/;
 
 const QUERY_RULES: Array<{ re: RegExp; intent: QueryIntent; withinDays?: number; dateOffset?: number }> = [
@@ -132,6 +137,20 @@ export function parseIntent(input: string, today: LocalDate): ParseResult {
 
   let type: TransactionType;
   let match: ReturnType<typeof matchCategory>;
+  const gift = GIFT_INCOME.test(rest) && !/^(ให้|โอนให้|ส่งเงินให้)/.test(rest);
+  if (gift || (STRONG_INCOME.test(rest) && !incomeMatch)) {
+    const fallback = gift && !/ยืม/.test(rest) ? getCategory('gift_income') : null;
+    return {
+      kind: 'transaction',
+      type: 'income',
+      amountSatang: amount.satang,
+      categoryId: incomeMatch?.category.id ?? fallback?.id ?? 'other_income',
+      categoryConfident: !!(incomeMatch ?? fallback),
+      note: rest.slice(0, 100) || null,
+      txnDate,
+      dateIsFuture: dateMatch?.future ?? false,
+    };
+  }
   if (incomeMatch && (!expenseMatch || incomeMatch.keyword.length >= expenseMatch.keyword.length || looksIncome)) {
     type = 'income';
     match = incomeMatch;

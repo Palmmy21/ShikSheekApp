@@ -72,3 +72,34 @@ describe('extra questions', () => {
     expect(parseMessage('วันนี้ใช้ไปเท่าไหร่', TODAY)).toMatchObject({ kind: 'query', intent: 'today_spent' });
   });
 });
+
+describe('thousands separators and gift income', () => {
+  const one = (t: string) => {
+    const r = parseMessage(t, TODAY);
+    return r.kind === 'transaction' ? [r.type, r.amountSatang, r.categoryId] : r.kind;
+  };
+  it('reads "15,000" as one amount, not two items', () => {
+    expect(one('ได้เงินเดือน 15,000')).toEqual(['income', 1_500_000, 'salary']);
+    expect(one('เงินเดือนออก 15,000 บาท')).toEqual(['income', 1_500_000, 'salary']);
+    expect(one('ค่าห้อง 6,500')).toEqual(['expense', 650_000, 'bills']);
+    expect(one('ขายของได้ 3,200.50')).toEqual(['income', 320_050, 'freelance']);
+  });
+  it('still splits items on a real comma', () => {
+    const r = parseMessage('ข้าว 1,250 กาแฟ 60', TODAY);
+    expect(r.kind === 'multi' && r.items.map((i) => i.amountSatang)).toEqual([125_000, 6_000]);
+    const c = parseMessage('ข้าว 50, กาแฟ 40', TODAY);
+    expect(c.kind === 'multi' && c.items.length).toBe(2);
+  });
+  it('someone giving the user money is income', () => {
+    expect(one('เมียให้ 500')).toEqual(['income', 50_000, 'gift_income']);
+    expect(one('เมียให้เงิน 1,000')).toEqual(['income', 100_000, 'gift_income']);
+    expect(one('แฟนให้ 300')).toEqual(['income', 30_000, 'gift_income']);
+    expect(one('แม่โอนมา 3000')).toEqual(['income', 300_000, 'gift_income']);
+    expect(one('ได้ค่าขนมจากพ่อ 200')).toEqual(['income', 20_000, 'gift_income']);
+  });
+  it('giving money to someone stays an expense', () => {
+    expect(one('ให้แม่ 500')).toEqual(['expense', 50_000, 'family']);
+    expect(one('ส่งเงินให้ที่บ้าน 5,000')).toEqual(['expense', 500_000, 'family']);
+    expect(one('อาหารให้หมา 100')).toEqual(['expense', 10_000, 'food']);
+  });
+});

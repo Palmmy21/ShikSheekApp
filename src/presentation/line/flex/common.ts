@@ -78,16 +78,22 @@ export function helpMessage(): FlexMessage {
       header: header('วิธีใช้', 'พิมพ์คุยกับชิกชิกได้เลย', mascotUrl('smart')),
       body: [
         txt('จดรายการ', { weight: 'bold' }),
-        vbox([example('กินข้าว 65'), example('ซื้อกาแฟ 80 เมื่อวาน'), example('ได้เงินเดือน 25000')], { spacing: 'xs' }),
+        vbox([example('กินข้าว 65'), example('ได้เงินเดือน 15,000'), example('เมียให้ 500')], { spacing: 'xs' }),
         txt('ถามได้เลย', { weight: 'bold', margin: 'md' }),
         vbox([example('วันนี้ใช้ไปเท่าไหร่'), example('เดือนนี้เหลือเงินเท่าไหร่'), example('พรุ่งนี้มีค่าอะไรต้องจ่ายบ้าง')], { spacing: 'xs' }),
-        txt('ใช้อะไรได้อีก', { weight: 'bold', margin: 'md' }),
-        vbox([example('แผนชีวิต'), example('ส่งออกรายงาน'), example('ความรู้ลงทุน'), example('แชร์สตอรี่')], { spacing: 'xs' }),
+        txt('ปรึกษาเรื่องเงิน', { weight: 'bold', margin: 'md' }),
+        vbox([example('ทำยังไงให้เงินงอกเงย'), example('เก็บเงินไม่อยู่ทำไงดี'), example('มีหนี้บัตรเครดิตทำไงดี')], { spacing: 'xs' }),
+        txt('แก้ไข & ใช้อะไรได้อีก', { weight: 'bold', margin: 'md' }),
+        vbox([example('แก้รายการล่าสุด'), example('เพิ่มหมวด ☕ กาแฟ'), example('แผนชีวิต'), example('ส่งออกรายงาน')], { spacing: 'xs' }),
         txt('ตั้งค่าใช้จ่ายประจำ: กดเมนู "ค่าใช้จ่ายประจำ" แล้วพิมพ์ เช่น "ค่าเน็ต 599 ทุกวันที่ 5"', { size: 'xs', color: BRAND.muted, margin: 'md' }),
       ],
       footer: [
         hbox([
           button(pb('ภาพรวม', 'dashboard'), 'primary', { flex: 1 }),
+          button(pb('ถามชิกชิก', 'advice_menu'), 'secondary', { flex: 1 }),
+        ], { spacing: 'sm' }),
+        hbox([
+          button(pb('หมวดของฉัน', 'cat_list'), 'secondary', { flex: 1 }),
           button(pb('ตั้งค่า', 'settings'), 'secondary', { flex: 1 }),
         ], { spacing: 'sm' }),
       ],

@@ -50,3 +50,58 @@ export function billsToRemind(
     .map((o) => toOccurrenceView(o, today))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 }
+
+/**
+ * What a recurring bill costs per month on average, in satang (rounded half up):
+ * weekly ×52/12, every N days ×365/(12N), yearly ÷12, every N months ÷N.
+ * Paused/ended bills cost 0.
+ */
+export function monthlyEquivalentSatang(fc: Pick<FixedCost, 'amountSatang' | 'frequency' | 'interval' | 'status'>): number {
+  if (fc.status !== 'active') return 0;
+  const n = Math.max(1, fc.interval);
+  const a = fc.amountSatang;
+  const div = (num: number, den: number) => Math.floor((num * 2 + den) / (den * 2)); // round half up, integers only
+  switch (fc.frequency) {
+    case 'weekly':
+      return div(a * 52, 12 * n);
+    case 'monthly':
+      return div(a, n);
+    case 'yearly':
+      return div(a, 12 * n);
+    case 'custom':
+      return div(a * 365, 12 * n);
+    default:
+      return 0;
+  }
+}
+
+export interface BillTotals {
+  /** number of active bills */
+  activeCount: number;
+  /** sum of every active bill's monthly equivalent */
+  monthlySatang: number;
+  /** pending bills due within the next `withinDays` days, overdue included */
+  dueSoonSatang: number;
+  dueSoonCount: number;
+  overdueSatang: number;
+}
+
+export function billTotals(
+  fixedCosts: readonly FixedCost[],
+  pending: readonly FixedCostOccurrence[],
+  today: LocalDate,
+  withinDays = 30,
+): BillTotals {
+  const active = fixedCosts.filter((f) => f.status === 'active');
+  const activeIds = new Set(fixedCosts.map((f) => f.id));
+  const until = addDays(today, withinDays);
+  const soon = pending.filter((o) => o.status === 'pending' && activeIds.has(o.fixedCostId) && o.dueDate <= until);
+  const overdue = soon.filter((o) => o.dueDate < today);
+  return {
+    activeCount: active.length,
+    monthlySatang: active.reduce((s, f) => s + monthlyEquivalentSatang(f), 0),
+    dueSoonSatang: soon.reduce((s, o) => s + o.amountSatang, 0),
+    dueSoonCount: soon.length,
+    overdueSatang: overdue.reduce((s, o) => s + o.amountSatang, 0),
+  };
+}

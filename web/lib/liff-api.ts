@@ -29,6 +29,8 @@ export interface Txn {
 }
 export interface Category extends CategoryRef {
   kind: 'income' | 'expense' | 'saving';
+  /** created by the user (can be renamed/deleted) */
+  custom?: boolean;
 }
 export interface BudgetItem {
   id: string;
@@ -66,6 +68,21 @@ export interface FixedCostItem {
   remindDaysBefore: number;
   next: { occurrenceId: string | null; dueDate: string; status: string; amount: Money } | null;
   overdue: Array<{ occurrenceId: string; dueDate: string; amount: Money }>;
+  frequency: 'weekly' | 'monthly' | 'yearly' | 'custom';
+  interval: number;
+  /** what this bill costs per month on average */
+  monthlyEquivalent: Money;
+}
+export interface BillTotals {
+  activeCount: number;
+  monthly: Money;
+  dueSoon: Money;
+  dueSoonCount: number;
+  overdue: Money;
+}
+export interface FixedCostList {
+  items: FixedCostItem[];
+  totals: BillTotals;
 }
 export interface GoalItem {
   id: string;

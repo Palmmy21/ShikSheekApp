@@ -104,12 +104,22 @@ export function text(t: string, quickReply?: QuickReply): TextMessage {
   return msg;
 }
 
+/** Cut to at most `max` UTF-16 units (LINE's count) without splitting an emoji. */
+function clipUtf16(label: string, max: number): string {
+  let out = '';
+  for (const ch of label) {
+    if (out.length + ch.length > max) break;
+    out += ch;
+  }
+  return out.trimEnd();
+}
+
 export function quickReply(actions: Action[]): QuickReply {
   // quick-reply labels max 20 chars (by code point, so emoji are never split)
   return {
     items: actions.slice(0, MAX_QUICK_REPLY_ITEMS).map((action) => ({
       type: 'action',
-      action: 'label' in action && typeof action.label === 'string' && Array.from(action.label).length > 20 ? { ...action, label: Array.from(action.label).slice(0, 20).join('').trimEnd() } : action,
+      action: 'label' in action && typeof action.label === 'string' && action.label.length > 20 ? { ...action, label: clipUtf16(action.label, 20) } : action,
     })),
   };
 }

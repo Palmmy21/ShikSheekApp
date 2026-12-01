@@ -5,7 +5,9 @@
 import { addDays, formatThaiShort } from '../../../domain/dates.ts';
 import { dreamsCoachMessage } from '../flex/dreams.ts';
 import { previousPeriod } from '../../../domain/period.ts';
-import { getCategory, isKnownCategory } from '../../../domain/entities/categories.ts';
+import { buildAdvice, type AdviceFacts, type AdviceTopic } from '../../../application/advice/advice.ts';
+import { adviceMessage } from '../flex/advice.ts';
+import { getCategory, isKnownCategory, matchCustomCategory } from '../../../domain/entities/categories.ts';
 import type { Transaction } from '../../../domain/entities/index.ts';
 import { ValidationError, type TransactionDraft } from '../../../application/services/transaction-service.ts';
 import type { Message } from '../../../infrastructure/line/messages.ts';
@@ -73,7 +75,8 @@ export async function showReportsMenu(ctx: HandlerContext): Promise<Message[]> {
 
 export async function showFixedCosts(ctx: HandlerContext): Promise<Message[]> {
   await ctx.deps.fixedCosts.generateForUser(ctx.userId, addDays(ctx.today, 45));
-  return [fixedCostOverviewMessage(await ctx.deps.fixedCosts.list(ctx.userId, ctx.today))];
+  const [items, totals] = await Promise.all([ctx.deps.fixedCosts.list(ctx.userId, ctx.today), ctx.deps.fixedCosts.totals(ctx.userId, ctx.today)]);
+  return [fixedCostOverviewMessage(items, totals)];
 }
 
 export async function showUpcomingBills(ctx: HandlerContext, withinDays = 7, fromDate = ctx.today): Promise<Message[]> {
@@ -104,9 +107,12 @@ export async function showHistory(ctx: HandlerContext, page: number): Promise<Me
 export async function refineCategory(ctx: HandlerContext, draft: TransactionDraft): Promise<TransactionDraft> {
   if (draft.type === 'saving' || !draft.note) return draft;
   const learned = await ctx.deps.repos.categoryRules.match(ctx.userId, draft.note);
-  if (learned && isKnownCategory(learned) && getCategory(learned).kind === draft.type) {
+  if (learned && isKnownCategory(learned) && !getCategory(learned).archived && getCategory(learned).kind === draft.type) {
     return { ...draft, categoryId: learned, categoryConfident: true };
   }
+  // a category the user made themselves and named in the text ("กาแฟ 60" with an own "กาแฟ" category)
+  const own = matchCustomCategory(draft.note, await ctx.deps.repos.categories.list(ctx.userId), draft.type);
+  if (own) return { ...draft, categoryId: own.id, categoryConfident: true };
   // chat text was already shown to the AI (with context) by the text handler; avoid a second call
   if (!draft.categoryConfident && ctx.deps.ai && draft.source !== 'chat') {
     const intent = await ctx.deps.ai.interpret(draft.note).catch(() => null);
@@ -139,7 +145,7 @@ export async function proposeTransaction(ctx: HandlerContext, input: Transaction
     let goalName: string | undefined;
     if (draft.savingsGoalId) goalName = (await ctx.deps.repos.goals.get(ctx.userId, draft.savingsGoalId))?.name;
     const messages: Message[] = [confirmTransactionMessage(pending.id, draft, ctx.today, goalName)];
-    if (!draft.categoryConfident && draft.type !== 'saving') messages.push(categoryPickerMessage(pending.id, draft.type));
+    if (!draft.categoryConfident && draft.type !== 'saving') messages.push(categoryPickerMessage(pending.id, draft.type, await ctx.deps.repos.categories.list(ctx.userId)));
     return messages;
   } catch (e) {
     if (e instanceof ValidationError) return [mascotSays(`${e.message} ลองใหม่อีกครั้งนะ`, 'thinking')];
@@ -298,4 +304,27 @@ async function notifyReferrer(ctx: HandlerContext, referrerId: string, until: st
   await ctx.deps.line
     .push(referrerId, [referralRewardMessage('referrer', until)], await retryKeyFor('referral_reward', referrerId, ctx.userId))
     .catch((err) => ctx.deps.log.warn('referral_push_failed', { status: (err as { status?: number }).status ?? 0 }));
+}
+
+/** "ถามชิกชิก": built-in topic answer, personalised with the user's own numbers. */
+export async function showAdvice(ctx: HandlerContext, topic: AdviceTopic): Promise<Message[]> {
+  const [plan, dash, bills] = await Promise.all([
+    ctx.deps.wealth.plan(ctx.userId, ctx.today),
+    ctx.deps.finance.dashboard(ctx.userId, ctx.today),
+    ctx.deps.fixedCosts.totals(ctx.userId, ctx.today),
+  ]);
+  const top = dash.totals.expenseByCategory[0];
+  const facts: AdviceFacts = {
+    incomeSatang: dash.totals.incomeSatang,
+    expenseSatang: dash.totals.expenseSatang,
+    savingSatang: dash.totals.savingSatang,
+    savingsRateBp: plan.savingsRateBp,
+    avgMonthlyExpenseSatang: plan.avgMonthlyExpenseSatang,
+    emergencyTargetSatang: plan.emergencyTargetSatang,
+    emergencySavedSatang: plan.emergency?.savedSatang ?? 0,
+    topExpense: top ? { label: `${getCategory(top.categoryId).emoji} ${getCategory(top.categoryId).labelTh}`, amountSatang: top.amountSatang } : null,
+    billsMonthlySatang: bills.monthlySatang,
+    billsCount: bills.activeCount,
+  };
+  return [adviceMessage(buildAdvice(topic, facts))];
 }

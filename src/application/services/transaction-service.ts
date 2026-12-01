@@ -267,6 +267,39 @@ export function createTransactionService(sql: Sql, repos: Repos = createRepos(sq
     },
 
     /** Change the amount of a saved transaction (e.g. "แก้ล่าสุดเป็น 80"). */
+    /**
+     * Edit a saved income/expense. Savings entries are edited via their goal; a bill payment must stay
+     * an expense. Switching type without a category falls back to that type's "อื่นๆ".
+     * Category ownership (custom categories) is checked by the caller via CategoryService.assertUsable.
+     */
+    async edit(
+      userId: string,
+      id: string,
+      patch: Partial<Pick<Transaction, 'type' | 'amountSatang' | 'categoryId' | 'note' | 'txnDate'>>,
+      today: LocalDate,
+    ): Promise<Transaction | null> {
+      const current = await repos.transactions.get(userId, id);
+      if (!current || current.deletedAt) return null;
+      if (current.type === 'saving') throw new ValidationError('type', 'แก้รายการออมผ่านเมนูเป้าหมายนะ');
+      if (patch.type === 'saving') throw new ValidationError('type', 'เปลี่ยนเป็นเงินออมผ่านเมนูเป้าหมายนะ');
+      if (current.fixedCostOccurrenceId && patch.type && patch.type !== current.type) throw new ValidationError('type', 'รายการจ่ายบิลต้องเป็นรายจ่าย');
+      const type = patch.type ?? current.type;
+      const next: TransactionDraft = {
+        type,
+        amountSatang: patch.amountSatang ?? current.amountSatang,
+        categoryId: patch.categoryId ?? (type !== current.type ? defaultCategoryFor(type) : current.categoryId),
+        categoryConfident: true,
+        note: patch.note !== undefined ? patch.note?.trim() || null : current.note,
+        txnDate: patch.txnDate ?? current.txnDate,
+        source: current.source,
+      };
+      validateDraft(next, today);
+      const updated = await repos.transactions.update(userId, id, { type: next.type, amountSatang: next.amountSatang, categoryId: next.categoryId, note: next.note, txnDate: next.txnDate });
+      // learn from category corrections
+      if (updated && patch.categoryId && patch.categoryId !== current.categoryId && next.note) await repos.categoryRules.learn(userId, next.note, patch.categoryId);
+      return updated;
+    },
+
     async editAmount(userId: string, id: string, amountSatang: Satang, today: LocalDate): Promise<Transaction | null> {
       const current = await repos.transactions.get(userId, id);
       if (!current || current.deletedAt) return null;

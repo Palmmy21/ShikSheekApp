@@ -60,7 +60,7 @@ describe('parseIntent: transactions (PRD examples)', () => {
   it('income hint without keyword → other income', () => {
     expect(parseIntent('ได้รับโอน 1000', TODAY)).toMatchObject({ type: 'income', categoryId: 'other_income', categoryConfident: false });
     expect(parseIntent('แม่ให้ 1000', TODAY)).toMatchObject({ type: 'income', categoryId: 'gift_income' });
-    expect(parseIntent('ได้ 1000 จากเพื่อน', TODAY)).toMatchObject({ type: 'income', categoryId: 'other_income', categoryConfident: false });
+    expect(parseIntent('ได้ 1000 จากเพื่อน', TODAY)).toMatchObject({ type: 'income', categoryId: 'gift_income', categoryConfident: true });
   });
 
   it('explicit dates: Thai month, d/m, Buddhist year, n days ago', () => {
